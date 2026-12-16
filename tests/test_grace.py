@@ -22,16 +22,16 @@ _ADMIN_CHAT_ID: int = -1009999999999
 _GROUP_ID: int = -1001234567890
 _ADMIN_ID: int = 111
 _STATE_KEY: str = "state"
-_GRACE_HOURS: int = 24
-_EXPIRED: int = int(time.time()) - 25 * 3600
-_FRESH: int = int(time.time()) - 3600
+_GRACE_SECONDS: int = 60
+_EXPIRED: int = int(time.time()) - 120
+_FRESH: int = int(time.time()) - 30
 
 
 def _settings() -> Settings:
     """Build settings for the expulsion job tests.
 
     Returns:
-        The application settings with a 24 hour grace period.
+        The application settings with a 60 second grace period.
     """
     return Settings(
         bot_token=_BOT_ID,
@@ -47,7 +47,7 @@ def _settings() -> Settings:
         attempts_ttl_seconds=3600,
         log_level="INFO",
         clean_service_messages=True,
-        verification_grace_hours=_GRACE_HOURS,
+        verification_grace_seconds=_GRACE_SECONDS,
     )
 
 

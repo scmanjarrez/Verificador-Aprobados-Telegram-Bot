@@ -16,8 +16,6 @@ from verificador_bot.state import get_state
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
-_SECONDS_PER_HOUR: int = 3600
-
 
 async def expel_expired(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Remove warned members whose grace period has expired.
@@ -35,9 +33,7 @@ async def expel_expired(context: ContextTypes.DEFAULT_TYPE) -> None:
     store = state.store
     bot = context.bot
 
-    cutoff = int(time.time()) - settings.verification_grace_hours * (
-        _SECONDS_PER_HOUR
-    )
+    cutoff = int(time.time()) - settings.verification_grace_seconds
     ids = store.expired_warnings(cutoff)
     if not ids:
         return

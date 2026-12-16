@@ -59,7 +59,10 @@ arranca. `config/config.toml` contiene secretos y no se versiona.
 | `webhook-url-path` | `""` | Ruta añadida a `webhook-url`. Puede ser vacía. |
 | `webhook-secret-token` | - | Opcional. Cabecera `X-Telegram-Bot-Api-Secret-Token`. |
 | `clean-service-messages` | `true` | Borra mensajes de entrada/salida en el grupo (requiere "Eliminar mensajes"). |
-| `verification-grace-hours` | `24` | Horas que tiene cada usuario avisado para verificarse antes de la expulsión automática. |
+| `verification-grace-seconds` | `86400` | Segundos que tiene cada usuario avisado para verificarse antes de la expulsión automática (86400 = 24 h). |
+| `verification-check-interval-seconds` | `600` | Cada cuántos segundos se ejecuta la comprobación de expulsión automática (10 minutos). Bajarlo solo para pruebas. |
+
+Para probar en local: p. ej. `verification-grace-seconds = 120` y `verification-check-interval-seconds = 10`.
 
 - **Polling** (por defecto): el bot consulta a Telegram. No necesita puertos
   ni URL pública.
@@ -149,9 +152,9 @@ Solo responde en el chat de admins y a los IDs de `admin-ids`.
 - **Avisar no verificados**: intenta un mensaje privado a cada miembro sin
   verificar. A quien no se pueda avisar en privado lo menciona en el grupo. El
   admin recibe un resumen. Cada usuario avisado inicia una cuenta atrás de
-  `verification-grace-hours` horas; el reloj no se reinicia si se vuelve a
+  `verification-grace-seconds` segundos; el reloj no se reinicia si se vuelve a
   avisar. Solo afecta a quien aún no tiene aviso.
-- **Expulsión automática**: cada 10 minutos expulsa (ban + unban) a los avisados
+- **Expulsión automática**: cada `verification-check-interval-seconds` segundos, por defecto 10 minutos, expulsa (ban + unban) a los avisados
   que siguen sin verificarse y cuyo plazo ha vencido. Omite admins
   (`admin-ids`) y a quien ya salió del grupo.
 - **Cancelar expulsión automática**: borra todos los avisos pendientes.
@@ -185,7 +188,7 @@ Solo responde en el chat de admins y a los IDs de `admin-ids`.
 ### Flujo de una campaña
 1. Anunciar a los miembros que usen `/verificar` en privado.
 2. Pulsar **Avisar no verificados** en el panel.
-3. Cada usuario avisado tiene `verification-grace-hours` horas; después la
+3. Cada usuario avisado tiene `verification-grace-seconds` segundos; después la
    expulsión automática le retira del grupo si no se ha verificado.
 
 ## Docker

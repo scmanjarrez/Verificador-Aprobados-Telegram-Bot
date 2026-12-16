@@ -283,21 +283,22 @@ async def _warn_job(
             ),
         )
         return
-    hours = state.settings.verification_grace_hours
+    grace_seconds = state.settings.verification_grace_seconds
     result = await members.warn_unverified(
         context.bot,
         state.settings.group_id,
         new,
-        hours,
+        grace_seconds,
     )
     _ = state.store.add_warnings(member.user_id for member in new)
+    grace = members.format_duration(grace_seconds)
     _ = await context.bot.send_message(
         chat_id=chat_id,
         text=(
             f"Avisados por privado: {result.dm_sent}. "
             f"Mencionados en el grupo: {result.mentioned}. "
             f"Ya avisados antes: {already}. "
-            f"Quien siga sin verificar dentro de {hours} horas "
+            f"Quien siga sin verificar dentro de {grace} "
             "será expulsado automáticamente."
         ),
     )

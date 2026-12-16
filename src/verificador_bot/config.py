@@ -90,8 +90,10 @@ class BotSection(BaseModel):
         webhook_url_path: URL path served by the webhook server.
         webhook_secret_token: Optional secret token checked on webhooks.
         clean_service_messages: Whether group service messages are deleted.
-        verification_grace_hours: Hours a user has to verify after being
+        verification_grace_seconds: Seconds a user has to verify after being
             warned, at least 1.
+        verification_check_interval_seconds: Seconds between checks of the
+            users pending verification, at least 1.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -141,9 +143,13 @@ class BotSection(BaseModel):
         default=True,
         description="Whether group service messages are deleted.",
     )
-    verification_grace_hours: PositiveInt = Field(
-        default=24,
-        description="Hours a user has to verify after being warned.",
+    verification_grace_seconds: PositiveInt = Field(
+        default=86400,
+        description="Seconds a user has to verify after being warned.",
+    )
+    verification_check_interval_seconds: PositiveInt = Field(
+        default=600,
+        description="Seconds between checks of users pending verification.",
     )
 
     @model_validator(mode="after")
@@ -341,8 +347,10 @@ class Settings(BaseModel):
         telethon_api_id: Telegram application identifier, or None when unset.
         telethon_api_hash: Telegram application hash, or None when unset.
         telethon_session_path: Path to the Telethon session file.
-        verification_grace_hours: Hours a user has to verify after being
+        verification_grace_seconds: Seconds a user has to verify after being
             warned, at least 1.
+        verification_check_interval_seconds: Seconds between checks of the
+            users pending verification, at least 1.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
@@ -422,10 +430,15 @@ class Settings(BaseModel):
         default=Path("data/telethon.session"),
         description="Path to the Telethon session file.",
     )
-    verification_grace_hours: int = Field(
-        default=24,
+    verification_grace_seconds: int = Field(
+        default=86400,
         ge=1,
-        description="Hours a user has to verify after being warned.",
+        description="Seconds a user has to verify after being warned.",
+    )
+    verification_check_interval_seconds: int = Field(
+        default=600,
+        ge=1,
+        description="Seconds between checks of users pending verification.",
     )
 
 
@@ -515,5 +528,8 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
         webhook_url_path=bot.webhook_url_path,
         webhook_secret_token=bot.webhook_secret_token,
         clean_service_messages=bot.clean_service_messages,
-        verification_grace_hours=bot.verification_grace_hours,
+        verification_grace_seconds=bot.verification_grace_seconds,
+        verification_check_interval_seconds=(
+            bot.verification_check_interval_seconds
+        ),
     )

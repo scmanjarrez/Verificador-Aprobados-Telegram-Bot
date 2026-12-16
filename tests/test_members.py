@@ -24,6 +24,7 @@ from verificador_bot.members import (
     build_warning,
     delete_messages,
     expel_users,
+    format_duration,
     is_member,
     kick_unverified,
     warn_unverified,
@@ -43,8 +44,15 @@ _MESSAGE_IDS_TOTAL: int = 250
 _CHUNK_SIZE: int = 100
 _LAST_CHUNK_SIZE: int = 50
 _DELETE_CALLS: int = 3
-_GRACE_HOURS: int = 24
-_ONE_HOUR: int = 1
+_GRACE_SECONDS: int = 86400
+_TWO_MINUTES: int = 120
+_FORTY_FIVE_SECONDS: int = 45
+_ONE_HOUR_SECONDS: int = 3600
+_ONE_MINUTE_SECONDS: int = 60
+_TWO_HOURS_SECONDS: int = 7200
+_NINETY_MINUTES: int = 5400
+_NINETY_SECONDS: int = 90
+_ONE_SECOND: int = 1
 _FALLBACK_DELETED: int = 1
 _FALLBACK_FAILED: int = 3
 _LONG_REASON_LENGTH: int = 150
@@ -80,9 +88,31 @@ def _member(user_id: int, name: str = "Ana Lopez") -> Member:
     return Member(user_id=user_id, name=name, username=None)
 
 
-def test_build_warning_includes_bot_and_grace_hours() -> None:
+def test_format_duration_table() -> None:
+    """Format whole hours, minutes and seconds with Spanish plurals."""
+    cases = {
+        _ONE_HOUR_SECONDS: "1 hora",
+        _GRACE_SECONDS: "24 horas",
+        _ONE_MINUTE_SECONDS: "1 minuto",
+        _TWO_MINUTES: "2 minutos",
+        _NINETY_MINUTES: "90 minutos",
+        _ONE_SECOND: "1 segundo",
+        _FORTY_FIVE_SECONDS: "45 segundos",
+        _NINETY_SECONDS: "90 segundos",
+    }
+
+    for seconds, expected in cases.items():
+        assert format_duration(seconds) == expected
+
+
+def test_format_duration_prefers_largest_whole_unit() -> None:
+    """Use hours over minutes when the duration is a whole number of hours."""
+    assert format_duration(_TWO_HOURS_SECONDS) == "2 horas"
+
+
+def test_build_warning_includes_bot_and_grace_period() -> None:
     """Mention the bot, the verification steps and the grace period."""
-    text = build_warning(_BOT_USERNAME, _GRACE_HOURS)
+    text = build_warning(_BOT_USERNAME, _GRACE_SECONDS)
 
     assert f"@{_BOT_USERNAME}" in text
     assert "/verificar" in text
@@ -94,10 +124,20 @@ def test_build_warning_includes_bot_and_grace_hours() -> None:
 
 def test_build_warning_singular_hour() -> None:
     """Use the singular form when the grace period is one hour."""
-    text = build_warning(_BOT_USERNAME, _ONE_HOUR)
+    text = build_warning(_BOT_USERNAME, _ONE_HOUR_SECONDS)
 
     assert "Tienes 1 hora desde este aviso" in text
     assert "horas" not in text
+
+
+def test_build_warning_minutes_and_seconds() -> None:
+    """Show short grace periods in minutes or seconds."""
+    assert "Tienes 2 minutos desde este aviso" in build_warning(
+        _BOT_USERNAME, _TWO_MINUTES
+    )
+    assert "Tienes 45 segundos desde este aviso" in build_warning(
+        _BOT_USERNAME, _FORTY_FIVE_SECONDS
+    )
 
 
 def test_build_mention_messages_batches_members() -> None:
@@ -139,7 +179,7 @@ def test_warn_unverified_counts_dm_and_fallback_mentions() -> None:
     members = [_member(1), _member(2), _member(3)]
 
     result = asyncio.run(
-        warn_unverified(bot, _GROUP_ID, members, _GRACE_HOURS)
+        warn_unverified(bot, _GROUP_ID, members, _GRACE_SECONDS)
     )
 
     assert result == WarnResult(dm_sent=2, mentioned=1)
@@ -155,7 +195,9 @@ def test_warn_unverified_sends_dm_with_html_parse_mode() -> None:
     bot = _bot()
     members = [_member(_DM_USER_ID)]
 
-    result = asyncio.run(warn_unverified(bot, _GROUP_ID, members, _ONE_HOUR))
+    result = asyncio.run(
+        warn_unverified(bot, _GROUP_ID, members, _ONE_HOUR_SECONDS)
+    )
 
     assert result == WarnResult(dm_sent=1, mentioned=0)
     bot.send_message.assert_awaited_once()

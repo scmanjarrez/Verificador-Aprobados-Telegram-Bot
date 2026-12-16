@@ -15,8 +15,10 @@ _TTL_SECONDS: int = 3600
 _WEBHOOK_DEFAULT_PORT: int = 8080
 _WEBHOOK_PORT: int = 9000
 _HOOK_SAMPLE: str = "sample-hook-value"
-_GRACE_DEFAULT_HOURS: int = 24
-_GRACE_CUSTOM_HOURS: int = 48
+_GRACE_DEFAULT_SECONDS: int = 86400
+_GRACE_CUSTOM_SECONDS: int = 60
+_CHECK_DEFAULT_SECONDS: int = 600
+_CHECK_CUSTOM_SECONDS: int = 5
 
 
 def _toml(
@@ -206,18 +208,20 @@ def test_clean_service_messages_can_be_disabled(tmp_path: Path) -> None:
     assert settings.clean_service_messages is False
 
 
-def test_verification_grace_hours_defaults_to_24(tmp_path: Path) -> None:
-    """Use 24 hours of grace when the key is absent."""
-    settings = get_settings(_write(tmp_path, _toml()))
-
-    assert settings.verification_grace_hours == _GRACE_DEFAULT_HOURS
-
-
-def test_verification_grace_hours_explicit_value_is_loaded(
+def test_verification_grace_seconds_defaults_to_86400(
     tmp_path: Path,
 ) -> None:
-    """Load the grace hours written in the bot section."""
-    line = f"verification-grace-hours = {_GRACE_CUSTOM_HOURS}"
+    """Use 86400 seconds of grace when the key is absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert settings.verification_grace_seconds == _GRACE_DEFAULT_SECONDS
+
+
+def test_verification_grace_seconds_explicit_value_is_loaded(
+    tmp_path: Path,
+) -> None:
+    """Load the grace seconds written in the bot section."""
+    line = f"verification-grace-seconds = {_GRACE_CUSTOM_SECONDS}"
     content = _toml().replace(
         "[telegram-settings]",
         f"{line}\n\n[telegram-settings]",
@@ -226,22 +230,71 @@ def test_verification_grace_hours_explicit_value_is_loaded(
 
     settings = get_settings(_write(tmp_path, content))
 
-    assert settings.verification_grace_hours == _GRACE_CUSTOM_HOURS
+    assert settings.verification_grace_seconds == _GRACE_CUSTOM_SECONDS
 
 
-@pytest.mark.parametrize("hours", [0, -1])
-def test_verification_grace_hours_below_one_is_rejected(
+@pytest.mark.parametrize("seconds", [0, -1])
+def test_verification_grace_seconds_below_one_is_rejected(
     tmp_path: Path,
-    hours: int,
+    seconds: int,
 ) -> None:
-    """Reject grace hours that are zero or negative."""
+    """Reject grace seconds that are zero or negative."""
     content = _toml().replace(
         "[telegram-settings]",
-        f"verification-grace-hours = {hours}\n\n[telegram-settings]",
+        f"verification-grace-seconds = {seconds}\n\n[telegram-settings]",
         1,
     )
 
-    with pytest.raises(ValueError, match="verification-grace-hours"):
+    with pytest.raises(ValueError, match="verification-grace-seconds"):
+        get_settings(_write(tmp_path, content))
+
+
+def test_verification_check_interval_defaults_to_600(
+    tmp_path: Path,
+) -> None:
+    """Use 600 seconds between checks when the key is absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert (
+        settings.verification_check_interval_seconds == _CHECK_DEFAULT_SECONDS
+    )
+
+
+def test_verification_check_interval_explicit_value_is_loaded(
+    tmp_path: Path,
+) -> None:
+    """Load the check interval written in the bot section."""
+    line = f"verification-check-interval-seconds = {_CHECK_CUSTOM_SECONDS}"
+    content = _toml().replace(
+        "[telegram-settings]",
+        f"{line}\n\n[telegram-settings]",
+        1,
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.verification_check_interval_seconds == (
+        _CHECK_CUSTOM_SECONDS
+    )
+
+
+@pytest.mark.parametrize("seconds", [0, -1])
+def test_verification_check_interval_below_one_is_rejected(
+    tmp_path: Path,
+    seconds: int,
+) -> None:
+    """Reject check intervals that are zero or negative."""
+    content = _toml().replace(
+        "[telegram-settings]",
+        f"verification-check-interval-seconds = {seconds}\n\n"
+        "[telegram-settings]",
+        1,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="verification-check-interval-seconds",
+    ):
         get_settings(_write(tmp_path, content))
 
 

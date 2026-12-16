@@ -128,11 +128,16 @@ def _run_bot() -> None:
                 "job queue unavailable: automatic expulsion disabled",
             )
         else:
+            interval = settings.verification_check_interval_seconds
             _ = job_queue.run_repeating(
                 grace.expel_expired,
-                interval=600,
-                first=60,
+                interval=interval,
+                first=min(60, interval),
                 name="expel_expired",
+            )
+            _LOGGER.info(
+                "expulsion job scheduled every %d seconds",
+                interval,
             )
         asyncio.run(_publish_commands(settings))
         try:

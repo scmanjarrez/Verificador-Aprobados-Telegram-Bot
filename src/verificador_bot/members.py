@@ -75,26 +75,47 @@ class DeleteResult:
     reason: str | None
 
 
-def _hours_text(grace_hours: int) -> str:
-    """Build the Spanish text for a number of hours.
+def _plural(count: int, singular: str, plural: str) -> str:
+    """Join a count with the Spanish singular or plural noun.
 
     Args:
-        grace_hours: Number of hours of grace period.
+        count: Number to show.
+        singular: Noun used when the count is 1.
+        plural: Noun used otherwise.
 
     Returns:
-        The count followed by 'hora' or 'horas' in Spanish.
+        The count followed by the matching noun.
     """
-    if grace_hours == 1:
-        return "1 hora"
-    return f"{grace_hours} horas"
+    if count == 1:
+        return f"{count} {singular}"
+    return f"{count} {plural}"
 
 
-def build_warning(bot_username: str, grace_hours: int) -> str:
+def format_duration(seconds: int) -> str:
+    """Format a duration in seconds as readable Spanish text.
+
+    Whole hours are shown in hours, other whole minutes in minutes and
+    anything else in seconds.
+
+    Args:
+        seconds: Duration in seconds.
+
+    Returns:
+        The duration in Spanish, such as '1 hora' or '90 segundos'.
+    """
+    if seconds % 3600 == 0:
+        return _plural(seconds // 3600, "hora", "horas")
+    if seconds % 60 == 0:
+        return _plural(seconds // 60, "minuto", "minutos")
+    return _plural(seconds, "segundo", "segundos")
+
+
+def build_warning(bot_username: str, grace_seconds: int) -> str:
     """Build the HTML warning asking members to verify.
 
     Args:
         bot_username: Username of the verification bot, without '@'.
-        grace_hours: Hours members have to verify after this warning.
+        grace_seconds: Seconds members have to verify after this warning.
 
     Returns:
         The HTML warning text in Spanish.
@@ -106,7 +127,8 @@ def build_warning(bot_username: str, grace_hours: int) -> str:
             "2. Envía /verificar.",
             "3. Escribe tu nombre y los 4 dígitos de tu DNI.",
             (
-                f"Tienes {_hours_text(grace_hours)} desde este aviso; pasado "
+                f"Tienes {format_duration(grace_seconds)} desde este aviso; "
+                "pasado "
                 "ese tiempo serás expulsado automáticamente del grupo."
             ),
         ]
@@ -153,7 +175,7 @@ async def warn_unverified(
     bot: Bot,
     group_id: int,
     members: Sequence[Member],
-    grace_hours: int,
+    grace_seconds: int,
 ) -> WarnResult:
     """Privately warn unverified members and mention the unreachable ones.
 
@@ -161,13 +183,13 @@ async def warn_unverified(
         bot: The Telegram bot used to send the messages.
         group_id: Identifier of the group where fallback mentions go.
         members: Unverified members to warn.
-        grace_hours: Hours members have to verify after the warning.
+        grace_seconds: Seconds members have to verify after the warning.
 
     Returns:
         Counts of private warnings sent and members mentioned.
     """
     me = await bot.get_me()
-    warning = build_warning(me.username or "", grace_hours)
+    warning = build_warning(me.username or "", grace_seconds)
     unreachable: list[Member] = []
     for member in members:
         try:
