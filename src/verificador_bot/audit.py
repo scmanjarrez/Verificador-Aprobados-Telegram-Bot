@@ -27,6 +27,13 @@ class SessionNotAuthorizedError(RuntimeError):
     """Session file is missing or the Telethon session is not logged in."""
 
 
+class GroupNotAccessibleError(RuntimeError):
+    """The Telethon account cannot resolve the group.
+
+    The account must be a member of the group to list its participants.
+    """
+
+
 @dataclass(slots=True, frozen=True)
 class Member:
     """A group member considered for the audit.
@@ -155,6 +162,7 @@ async def fetch_members(
 
     Raises:
         SessionNotAuthorizedError: If the session is missing or not logged in.
+        GroupNotAccessibleError: If the account cannot see the group.
         RPCError: If Telegram rejects a participant request.
     """
     session_path.parent.mkdir(parents=True, exist_ok=True)
@@ -168,6 +176,15 @@ async def fetch_members(
         if not await client.is_user_authorized():
             msg = "Telethon session is missing or not logged in"
             raise SessionNotAuthorizedError(msg)
+        _ = await client.get_dialogs()
+        try:
+            _ = await client.get_input_entity(peer)
+        except ValueError as err:
+            msg = (
+                "the Telethon account cannot see the group; "
+                "it must be a member"
+            )
+            raise GroupNotAccessibleError(msg) from err
         admin_ids: set[int] = {
             user.id
             async for user in client.iter_participants(

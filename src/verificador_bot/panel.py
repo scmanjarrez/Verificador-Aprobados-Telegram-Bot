@@ -40,6 +40,10 @@ _SESSION_HINT: Final[str] = (
     "Sesión de Telethon no iniciada. Ejecuta en el servidor: "
     "uv run python -m verificador_bot.login"
 )
+_GROUP_HINT: Final[str] = (
+    "La cuenta de Telethon no ve el grupo. Comprueba que es miembro "
+    "del grupo de aprobados."
+)
 _AUDIT_FAILED_TEXT: Final[str] = (
     "La auditoría ha fallado. Revisa los logs del servidor."
 )
@@ -194,6 +198,9 @@ async def _run_audit(
         await _send_report(context, chat_id, report)
     except audit.SessionNotAuthorizedError:
         _ = await context.bot.send_message(chat_id=chat_id, text=_SESSION_HINT)
+    except audit.GroupNotAccessibleError:
+        _LOGGER.warning("audit group not accessible for telethon account")
+        _ = await context.bot.send_message(chat_id=chat_id, text=_GROUP_HINT)
     except Exception as err:
         _LOGGER.exception(
             "audit failed error_type=%s",
