@@ -23,6 +23,8 @@ webhook-url-path = ""
 # webhook-secret-token = "REPLACE_WITH_RANDOM_SECRET"
 # Delete Telegram service messages (joins, leaves, approvals) in the group. Needs the "Delete messages" admin right there.
 clean-service-messages = true
+# Hours each unverified user gets from the moment they are warned (admin "Avisar no verificados"), then automatic expulsion.
+verification-grace-hours = 24
 
 # Telegram settings.
 [telegram-settings]

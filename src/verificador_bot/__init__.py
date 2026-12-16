@@ -16,7 +16,7 @@ from telegram import (
 from telegram.error import TelegramError
 from telegram.ext import AIORateLimiter, ApplicationBuilder
 
-from verificador_bot import commands
+from verificador_bot import commands, grace
 from verificador_bot.admin import build_admin_handlers
 from verificador_bot.attempts import Attempts
 from verificador_bot.cleanup import build_cleanup_handlers
@@ -122,6 +122,18 @@ def _run_bot() -> None:
             *build_cleanup_handlers(),
         ]:
             application.add_handler(handler)
+        job_queue = application.job_queue
+        if job_queue is None:
+            _LOGGER.warning(
+                "job queue unavailable: automatic expulsion disabled",
+            )
+        else:
+            _ = job_queue.run_repeating(
+                grace.expel_expired,
+                interval=600,
+                first=60,
+                name="expel_expired",
+            )
         asyncio.run(_publish_commands(settings))
         try:
             if settings.use_webhooks:

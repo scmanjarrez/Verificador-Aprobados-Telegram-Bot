@@ -7,6 +7,10 @@ from telethon.tl.types import (
     User,
 )
 
+class Message:
+    id: int
+    action: object | None
+
 class TelegramClient:
     session: str
 
@@ -15,6 +19,7 @@ class TelegramClient:
     async def is_user_authorized(self) -> bool: ...
     async def start(self) -> TelegramClient: ...
     async def disconnect(self) -> None: ...
+    async def get_me(self) -> User | None: ...
     async def get_dialogs(self) -> list[object]: ...
     async def get_input_entity(
         self,
@@ -26,3 +31,7 @@ class TelegramClient:
         *,
         filter: ChannelParticipantsAdmins | None = None,
     ) -> AsyncIterator[User]: ...
+    def iter_messages(
+        self,
+        entity: PeerChannel | PeerChat | object,
+    ) -> AsyncIterator[Message]: ...

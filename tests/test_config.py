@@ -15,6 +15,8 @@ _TTL_SECONDS: int = 3600
 _WEBHOOK_DEFAULT_PORT: int = 8080
 _WEBHOOK_PORT: int = 9000
 _HOOK_SAMPLE: str = "sample-hook-value"
+_GRACE_DEFAULT_HOURS: int = 24
+_GRACE_CUSTOM_HOURS: int = 48
 
 
 def _toml(
@@ -202,6 +204,45 @@ def test_clean_service_messages_can_be_disabled(tmp_path: Path) -> None:
     settings = get_settings(_write(tmp_path, content))
 
     assert settings.clean_service_messages is False
+
+
+def test_verification_grace_hours_defaults_to_24(tmp_path: Path) -> None:
+    """Use 24 hours of grace when the key is absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert settings.verification_grace_hours == _GRACE_DEFAULT_HOURS
+
+
+def test_verification_grace_hours_explicit_value_is_loaded(
+    tmp_path: Path,
+) -> None:
+    """Load the grace hours written in the bot section."""
+    line = f"verification-grace-hours = {_GRACE_CUSTOM_HOURS}"
+    content = _toml().replace(
+        "[telegram-settings]",
+        f"{line}\n\n[telegram-settings]",
+        1,
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.verification_grace_hours == _GRACE_CUSTOM_HOURS
+
+
+@pytest.mark.parametrize("hours", [0, -1])
+def test_verification_grace_hours_below_one_is_rejected(
+    tmp_path: Path,
+    hours: int,
+) -> None:
+    """Reject grace hours that are zero or negative."""
+    content = _toml().replace(
+        "[telegram-settings]",
+        f"verification-grace-hours = {hours}\n\n[telegram-settings]",
+        1,
+    )
+
+    with pytest.raises(ValueError, match="verification-grace-hours"):
+        get_settings(_write(tmp_path, content))
 
 
 def test_webhook_settings_are_loaded(tmp_path: Path) -> None:

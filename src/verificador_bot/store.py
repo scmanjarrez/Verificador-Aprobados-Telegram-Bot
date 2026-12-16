@@ -7,6 +7,7 @@ resolves them.
 
 import sqlite3
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,10 @@ CREATE TABLE IF NOT EXISTS conflicts (
     token TEXT NOT NULL,
     user_id INTEGER NOT NULL,
     created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS warnings (
+    user_id INTEGER PRIMARY KEY,
+    warned_at INTEGER NOT NULL
 );
 """
 
@@ -103,6 +108,10 @@ class Store:
             "INSERT INTO claims (token, user_id, claimed_at) VALUES (?, ?, ?)",
             (token, user_id, int(time.time())),
         )
+        _ = self._conn.execute(
+            "DELETE FROM warnings WHERE user_id = ?",
+            (user_id,),
+        )
         self._conn.commit()
 
     def reassign_claim(self, token: str, user_id: int) -> None:
@@ -115,6 +124,10 @@ class Store:
         _ = self._conn.execute(
             "UPDATE claims SET user_id = ?, claimed_at = ? WHERE token = ?",
             (user_id, int(time.time()), token),
+        )
+        _ = self._conn.execute(
+            "DELETE FROM warnings WHERE user_id = ?",
+            (user_id,),
         )
         self._conn.commit()
 
@@ -177,6 +190,79 @@ class Store:
             "SELECT DISTINCT user_id FROM claims",
         ).fetchall()
         return frozenset(row[0] for row in rows)
+
+    def add_warnings(
+        self,
+        user_ids: Iterable[int],
+        warned_at: int | None = None,
+    ) -> int:
+        """Record a warning for each user that has none yet.
+
+        The clock starts at the first warning and is never reset by
+        later calls for the same user.
+
+        Args:
+            user_ids: Telegram user identifiers to warn.
+            warned_at: Unix timestamp of the warning. Defaults to now.
+
+        Returns:
+            The number of users newly warned.
+        """
+        stamp: int = int(time.time()) if warned_at is None else warned_at
+        cursor = self._conn.executemany(
+            "INSERT OR IGNORE INTO warnings (user_id, warned_at) "
+            "VALUES (?, ?)",
+            [(user_id, stamp) for user_id in user_ids],
+        )
+        self._conn.commit()
+        return cursor.rowcount
+
+    def warned_user_ids(self) -> frozenset[int]:
+        """Return the identifiers of all users holding a warning.
+
+        Returns:
+            A frozen set of distinct Telegram user identifiers.
+        """
+        rows: list[tuple[int]] = self._conn.execute(
+            "SELECT user_id FROM warnings",
+        ).fetchall()
+        return frozenset(row[0] for row in rows)
+
+    def expired_warnings(self, cutoff: int) -> list[int]:
+        """Return the users whose warning was issued at or before a cutoff.
+
+        Args:
+            cutoff: Unix timestamp; warnings at or before it have expired.
+
+        Returns:
+            Telegram user identifiers in ascending order.
+        """
+        rows: list[tuple[int]] = self._conn.execute(
+            "SELECT user_id FROM warnings WHERE warned_at <= ? "
+            "ORDER BY user_id ASC",
+            (cutoff,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
+    def clear_warnings(self, user_ids: Iterable[int] | None = None) -> int:
+        """Delete warnings for the given users, or for all users.
+
+        Args:
+            user_ids: Telegram user identifiers to clear. None clears
+                every warning.
+
+        Returns:
+            The number of warnings deleted.
+        """
+        if user_ids is None:
+            cursor = self._conn.execute("DELETE FROM warnings")
+        else:
+            cursor = self._conn.executemany(
+                "DELETE FROM warnings WHERE user_id = ?",
+                [(user_id,) for user_id in user_ids],
+            )
+        self._conn.commit()
+        return cursor.rowcount
 
     def close(self) -> None:
         """Close the database connection."""

@@ -4,13 +4,18 @@ Telethon is used only to list the participants of a group. Nothing is
 sent, banned or modified in the group.
 """
 
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from telethon import TelegramClient
 from telethon.tl.types import (
     ChannelParticipantsAdmins,
+    MessageActionChatAddUser,
+    MessageActionChatDeleteUser,
+    MessageActionChatJoinedByLink,
+    MessageActionChatJoinedByRequest,
     PeerChannel,
     PeerChat,
     User,
@@ -143,6 +148,75 @@ def _display_name(user: User) -> str:
     return " ".join(p for p in parts if p).strip()
 
 
+_JOIN_LEAVE_ACTIONS: tuple[type[object], ...] = (
+    MessageActionChatAddUser,
+    MessageActionChatJoinedByLink,
+    MessageActionChatJoinedByRequest,
+    MessageActionChatDeleteUser,
+)
+
+
+@asynccontextmanager
+async def _open_group(
+    api_id: int,
+    api_hash: str,
+    session_path: Path,
+    group_id: int,
+) -> AsyncGenerator[tuple[TelegramClient, PeerChannel | PeerChat, int | None]]:
+    """Connect an authorized client and resolve the group peer.
+
+    Args:
+        api_id: Telegram API id of the application.
+        api_hash: Telegram API hash of the application.
+        session_path: Telethon session file location, created if needed.
+        group_id: Bot API group id, for example -100XXXXXXXXXX.
+
+    Yields:
+        The connected client, the group peer and the account user id.
+
+    Raises:
+        SessionNotAuthorizedError: If the session is missing or not logged in.
+        GroupNotAccessibleError: If the account cannot see the group.
+    """
+    session_path.parent.mkdir(parents=True, exist_ok=True)
+    client = TelegramClient(str(session_path), api_id, api_hash)
+    peer = _to_peer(group_id)
+    try:
+        await client.connect()
+        session_file = _session_file(session_path)
+        if session_file.exists():
+            session_file.chmod(_SESSION_MODE)
+        if not await client.is_user_authorized():
+            msg = "Telethon session is missing or not logged in"
+            raise SessionNotAuthorizedError(msg)
+        me = await client.get_me()
+        self_id: int | None = me.id if me is not None else None
+        _ = await client.get_dialogs()
+        try:
+            _ = await client.get_input_entity(peer)
+        except ValueError as err:
+            msg = (
+                "the Telethon account cannot see the group; "
+                "it must be a member"
+            )
+            raise GroupNotAccessibleError(msg) from err
+        yield client, peer, self_id
+    finally:
+        await client.disconnect()
+
+
+def _is_join_or_leave(action: object | None) -> bool:
+    """Tell whether a service message action is a join or leave notice.
+
+    Args:
+        action: The action of a Telegram message, if any.
+
+    Returns:
+        True for user additions, joins by link or request and removals.
+    """
+    return isinstance(action, _JOIN_LEAVE_ACTIONS)
+
+
 async def fetch_members(
     api_id: int,
     api_hash: str,
@@ -165,26 +239,12 @@ async def fetch_members(
         GroupNotAccessibleError: If the account cannot see the group.
         RPCError: If Telegram rejects a participant request.
     """
-    session_path.parent.mkdir(parents=True, exist_ok=True)
-    client = TelegramClient(str(session_path), api_id, api_hash)
-    peer = _to_peer(group_id)
-    try:
-        await client.connect()
-        session_file = _session_file(session_path)
-        if session_file.exists():
-            session_file.chmod(_SESSION_MODE)
-        if not await client.is_user_authorized():
-            msg = "Telethon session is missing or not logged in"
-            raise SessionNotAuthorizedError(msg)
-        _ = await client.get_dialogs()
-        try:
-            _ = await client.get_input_entity(peer)
-        except ValueError as err:
-            msg = (
-                "the Telethon account cannot see the group; "
-                "it must be a member"
-            )
-            raise GroupNotAccessibleError(msg) from err
+    async with _open_group(
+        api_id,
+        api_hash,
+        session_path,
+        group_id,
+    ) as (client, peer, self_id):
         admin_ids: set[int] = {
             user.id
             async for user in client.iter_participants(
@@ -194,7 +254,12 @@ async def fetch_members(
         }
         members: list[Member] = []
         async for user in client.iter_participants(peer):
-            if user.bot or user.deleted or user.id in admin_ids:
+            if (
+                user.bot
+                or user.deleted
+                or user.id in admin_ids
+                or user.id == self_id
+            ):
                 continue
             members.append(
                 Member(
@@ -203,9 +268,44 @@ async def fetch_members(
                     username=user.username,
                 ),
             )
-    finally:
-        await client.disconnect()
     return members
+
+
+async def fetch_service_message_ids(
+    api_id: int,
+    api_hash: str,
+    session_path: Path,
+    group_id: int,
+) -> list[int]:
+    """List the ids of the join and leave service messages of a group.
+
+    Reads the whole history. Nothing is deleted or modified.
+
+    Args:
+        api_id: Telegram API id of the application.
+        api_hash: Telegram API hash of the application.
+        session_path: Telethon session file location, created if needed.
+        group_id: Bot API group id, for example -100XXXXXXXXXX.
+
+    Returns:
+        Ascending ids of the messages announcing joins or leaves.
+
+    Raises:
+        SessionNotAuthorizedError: If the session is missing or not logged in.
+        GroupNotAccessibleError: If the account cannot see the group.
+    """
+    async with _open_group(
+        api_id,
+        api_hash,
+        session_path,
+        group_id,
+    ) as (client, peer, _):
+        ids = [
+            message.id
+            async for message in client.iter_messages(peer)
+            if _is_join_or_leave(message.action)
+        ]
+    return sorted(ids)
 
 
 async def interactive_login(

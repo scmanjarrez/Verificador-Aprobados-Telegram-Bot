@@ -18,3 +18,14 @@ class PeerChat:
 
 class ChannelParticipantsAdmins:
     def __init__(self) -> None: ...
+
+class MessageActionChatAddUser:
+    users: list[int]
+
+class MessageActionChatJoinedByLink:
+    inviter_id: int
+
+class MessageActionChatJoinedByRequest: ...
+
+class MessageActionChatDeleteUser:
+    user_id: int
