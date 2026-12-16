@@ -235,3 +235,31 @@ def test_bad_webhook_port_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=r"bot-settings\.webhook-port"):
         _ = get_settings(_write(tmp_path, content))
+
+
+def test_negative_admin_chat_id_is_accepted(tmp_path: Path) -> None:
+    """Accept a negative supergroup identifier as admin chat id."""
+    content = _toml().replace(
+        "admin-chat-id = 111",
+        "admin-chat-id = -1001234567890",
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.admin_chat_id == _GROUP_ID
+
+
+def test_zero_admin_chat_id_is_rejected(tmp_path: Path) -> None:
+    """Reject a zero admin chat id."""
+    content = _toml().replace("admin-chat-id = 111", "admin-chat-id = 0")
+
+    with pytest.raises(ValueError, match=r"telegram-settings\.admin-chat-id"):
+        _ = get_settings(_write(tmp_path, content))
+
+
+def test_negative_admin_id_is_rejected(tmp_path: Path) -> None:
+    """Reject a negative admin user identifier."""
+    content = _toml().replace("admin-ids = [111, 222]", "admin-ids = [-111]")
+
+    with pytest.raises(ValueError, match=r"telegram-settings\.admin-ids"):
+        _ = get_settings(_write(tmp_path, content))

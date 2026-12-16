@@ -127,6 +127,20 @@ def test_records_are_value_objects() -> None:
     )
 
 
+def test_store_creates_missing_parent_dir(tmp_path: Path) -> None:
+    """Create the parent directory of the database file when missing."""
+    path = tmp_path / "nested" / "x.db"
+    db = Store(path)
+    try:
+        assert path.parent.is_dir()
+        db.add_claim(ALPHA, USER_A)
+        claim = db.get_claim(ALPHA)
+        assert claim is not None
+        assert claim.user_id == USER_A
+    finally:
+        db.close()
+
+
 def test_store_persists_to_file(tmp_path: Path) -> None:
     """Keep claims across connections to the same database file."""
     path = tmp_path / "store.db"

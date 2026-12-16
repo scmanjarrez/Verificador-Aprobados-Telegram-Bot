@@ -70,6 +70,8 @@ class Store:
         Args:
             db_path: File path of the database, or ':memory:'.
         """
+        if db_path != ":memory:":
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn: sqlite3.Connection = sqlite3.connect(db_path)
         _ = self._conn.executescript(_SCHEMA)
 

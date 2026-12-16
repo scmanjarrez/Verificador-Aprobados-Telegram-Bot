@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -34,6 +35,24 @@ def _upper(value: object) -> object:
         The upper-case string, or the unchanged value when not a string.
     """
     return value.upper() if isinstance(value, str) else value
+
+
+def _reject_zero(value: int) -> int:
+    """Reject a zero Telegram chat identifier.
+
+    Args:
+        value: The chat identifier read from the configuration.
+
+    Returns:
+        The unchanged chat identifier.
+
+    Raises:
+        ValueError: If the identifier is zero.
+    """
+    if value == 0:
+        msg = "must not be zero"
+        raise ValueError(msg)
+    return value
 
 
 def _to_kebab(name: str) -> str:
@@ -149,10 +168,10 @@ class TelegramSection(BaseModel):
     admin_ids: list[PositiveInt] = Field(
         description="Telegram user identifiers with admin privileges.",
     )
-    admin_chat_id: PositiveInt = Field(
+    admin_chat_id: Annotated[int, AfterValidator(_reject_zero)] = Field(
         description="Telegram chat identifier of the administrator.",
     )
-    group_id: int = Field(
+    group_id: Annotated[int, AfterValidator(_reject_zero)] = Field(
         description="Telegram group chat identifier to monitor.",
     )
     group_invite_url: str = Field(
