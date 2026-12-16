@@ -39,14 +39,15 @@ _PRIVACY_NOTICE: Final[str] = (
     "Lo que escribas no se guarda; solo se comprueba contra el "
     "listado oficial."
 )
-_ASK_TEXT: Final[str] = (
-    "Escribe Nombre y apellidos y 4 cifras del DNI, en un mismo mensaje."
+EXAMPLE_TEXT: Final[str] = "Ejemplo: Juan Fulano Mengano 1234"
+ASK_TEXT: Final[str] = (
+    "Escribe en UN solo mensaje tu nombre y apellidos y las 4 cifras "
+    "visibles del DNI/NIE, tal como aparecen en el listado oficial. "
+    "El orden de nombre y apellidos no importa; las tildes son "
+    f"opcionales.\n\n{EXAMPLE_TEXT}"
 )
 _HELP_HINT: Final[str] = "Usa /ayuda para ver los comandos."
-_REPROMPT_TEXT: Final[str] = (
-    "No he encontrado las 4 cifras. Escribe Nombre y apellidos y "
-    "4 cifras del DNI."
-)
+_REPROMPT_TEXT: Final[str] = f"No he encontrado las 4 cifras.\n\n{ASK_TEXT}"
 
 
 def _pending(
@@ -238,10 +239,7 @@ async def on_join_request(
     try:
         _ = await context.bot.send_message(
             chat_id=request.user_chat_id,
-            text=(
-                f"{_PRIVACY_NOTICE}\n\nResponde a este mensaje con "
-                "tu nombre y las 4 cifras."
-            ),
+            text=f"{_PRIVACY_NOTICE}\n\n{ASK_TEXT}",
         )
     except TelegramError:
         _LOGGER.warning("cannot message user_id=%s", user_id)
@@ -264,7 +262,7 @@ async def on_start(
     """
     if update.effective_message is not None:
         _ = await update.effective_message.reply_text(
-            f"{_PRIVACY_NOTICE}\n\n{_ASK_TEXT}\n\n{_HELP_HINT}",
+            f"{_PRIVACY_NOTICE}\n\n{ASK_TEXT}\n\n{_HELP_HINT}",
         )
     return ASK
 
@@ -296,17 +294,18 @@ async def on_pending_text(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ) -> int:
-    """Open the dialogue for a pending join request on any text.
+    """Verify the first text of a user with a pending join request.
 
-    Users without a pending join request are ignored.
+    Users without a pending join request are ignored. Pending users get
+    their text verified at once, so the first message is not lost.
 
     Args:
         update: Incoming private text message.
         context: Callback context of the current handler.
 
     Returns:
-        ASK if the user has a pending join request, otherwise the end
-        state so that nothing is started.
+        The state returned by on_answer for pending users, otherwise the
+        end state so that nothing is started.
     """
     message = update.effective_message
     user = update.effective_user
@@ -314,8 +313,7 @@ async def on_pending_text(
         return ConversationHandler.END
     if user.id not in _pending(context):
         return ConversationHandler.END
-    _ = await message.reply_text(_ASK_TEXT)
-    return ASK
+    return await on_answer(update, context)
 
 
 async def on_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
