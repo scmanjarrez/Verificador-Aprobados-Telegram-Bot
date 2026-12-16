@@ -69,4 +69,3 @@ EXPOSE 8080
 USER nonroot
 
 ENTRYPOINT ["verificador-bot"]
-CMD ["run"]

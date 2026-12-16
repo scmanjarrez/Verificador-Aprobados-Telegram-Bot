@@ -184,6 +184,26 @@ def test_polling_is_default_without_webhook_keys(tmp_path: Path) -> None:
     assert settings.webhook_secret_token is None
 
 
+def test_clean_service_messages_defaults_to_true(tmp_path: Path) -> None:
+    """Enable service message cleanup when the key is absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert settings.clean_service_messages is True
+
+
+def test_clean_service_messages_can_be_disabled(tmp_path: Path) -> None:
+    """Disable service message cleanup when set to false."""
+    content = _toml().replace(
+        "[telegram-settings]",
+        "clean-service-messages = false\n\n[telegram-settings]",
+        1,
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.clean_service_messages is False
+
+
 def test_webhook_settings_are_loaded(tmp_path: Path) -> None:
     """Load every webhook value when webhooks are enabled."""
     webhook_block = "\n".join(
@@ -255,6 +275,78 @@ def test_zero_admin_chat_id_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=r"telegram-settings\.admin-chat-id"):
         _ = get_settings(_write(tmp_path, content))
+
+
+_TELETHON_ID: int = 12345
+_TELETHON_HASH: str = "sample-api-hash"
+
+
+def _telethon_block(*lines: str) -> str:
+    """Build a 'telethon-settings' section with the given key lines.
+
+    Args:
+        *lines: TOML key lines placed under the section header.
+
+    Returns:
+        The TOML text of the section.
+    """
+    return "\n".join(["", "[telethon-settings]", *lines, ""])
+
+
+def test_telethon_section_is_optional(tmp_path: Path) -> None:
+    """Leave Telethon values unset when the section is absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert settings.telethon_api_id is None
+    assert settings.telethon_api_hash is None
+    assert settings.telethon_session_path == Path("data/telethon.session")
+
+
+def test_telethon_pair_is_loaded(tmp_path: Path) -> None:
+    """Load api-id and api-hash when both are present."""
+    content = _toml() + _telethon_block(
+        f"api-id = {_TELETHON_ID}",
+        f'api-hash = "{_TELETHON_HASH}"',
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.telethon_api_id == _TELETHON_ID
+    assert settings.telethon_api_hash == _TELETHON_HASH
+
+
+def test_telethon_api_id_without_hash_is_rejected(tmp_path: Path) -> None:
+    """Reject api-id when api-hash is missing."""
+    content = _toml() + _telethon_block(f"api-id = {_TELETHON_ID}")
+
+    with pytest.raises(ValueError, match=r"api-hash is required"):
+        _ = get_settings(_write(tmp_path, content))
+
+
+def test_telethon_api_hash_without_id_is_rejected(tmp_path: Path) -> None:
+    """Reject api-hash when api-id is missing."""
+    content = _toml() + _telethon_block(f'api-hash = "{_TELETHON_HASH}"')
+
+    with pytest.raises(ValueError, match=r"api-id is required"):
+        _ = get_settings(_write(tmp_path, content))
+
+
+def test_telethon_session_follows_data_dir(tmp_path: Path) -> None:
+    """Place the default Telethon session inside the data directory."""
+    content = _toml().replace('data-dir = "data"', 'data-dir = "custom"')
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.telethon_session_path == Path("custom/telethon.session")
+
+
+def test_telethon_session_override_is_used(tmp_path: Path) -> None:
+    """Use the explicit Telethon session path when configured."""
+    content = _toml() + _telethon_block('session-path = "sessions/a.session"')
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.telethon_session_path == Path("sessions/a.session")
 
 
 def test_negative_admin_id_is_rejected(tmp_path: Path) -> None:

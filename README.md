@@ -1,92 +1,101 @@
-# Verificador de aprobados (bot de Telegram)
+# Verificador de aprobados
 
-Admite en el grupo privado de aprobados solo a quien figure en los listados
-oficiales (PDF del INAP/BOE). Conflictos (acceso ya usado) pasan a revisión
-manual de un admin.
+Admite en el grupo privado de aprobados solo a quien figure en el listado
+oficial (PDF del INAP/BOE, convertido a TXT). Los conflictos (entrada ya usada
+por otra cuenta) los resuelven los admins.
 
-## Qué hace
-- Quien pulsa el enlace de solicitud escribe al bot por privado, envía
-  nombre y apellidos más las 4 cifras visibles del DNI/NIE.
-- Si figura en el listado y no tiene acceso previo → se aprueba la entrada.
-- Si ya fue usado por otra cuenta → no se aprueba; tarjeta al chat de admins
-  con botones `Aprobar nueva (reasignar)` / `Rechazar`.
-- Intentos limitados por usuario (`max-attempts`, por defecto 3).
-- Campaña para miembros actuales: `/verificar` (en privado).
-- `/estado` (solo en el chat de admins): recuento de miembros sin verificar.
+## Funcionamiento
+1. **Solicitud de unión**: el bot escribe al usuario por privado. Este envía,
+   en un solo mensaje, nombre y apellidos más las 4 cifras visibles del
+   DNI/NIE. Máximo `max-attempts` intentos.
+2. **Figura en el listado y la entrada no está usada**: se aprueba la solicitud.
+3. **Entrada ya usada por otra cuenta**: no se aprueba. Se envía una tarjeta al
+   chat de admins con tres botones:
+   - `Aprobar nueva (reasignar)`: la entrada pasa a la cuenta nueva.
+   - `Aprobar y expulsar anterior`: aprueba y expulsa a la cuenta anterior.
+   - `Rechazar`.
+4. **Miembros que ya estaban**: se verifican con `/verificar` en privado.
+5. **Admins**: `/admin` abre el panel de admin (ver "Panel de admin").
+6. **Limpieza**: con `clean-service-messages = true`, el bot borra en el grupo
+   los mensajes de entrada y salida de miembros.
 
 ## Privacidad
-- El listado es público (BOE). Se carga en memoria al arrancar.
-- Se guarda solo un seudónimo: `HMAC-SHA256(pepper, nombre|4cifras)`.
-  Sin `pepper` no se puede revertir a nombres.
-- Lo que escribe el usuario no se persiste ni se registra en logs.
-- Base SQLite (`data-dir`, por defecto `data/verificador.db`): tabla `claims`
-  (seudónimo + `user_id`) y tabla
-  `conflicts` (solo mientras hay un conflicto abierto).
-- Detalles de un conflicto solo viajan en el mensaje al chat de admins.
+- El listado es público (BOE) y se carga en memoria al arrancar. SQLite solo
+  guarda un seudónimo `HMAC-SHA256(pepper, nombre|4cifras)` con el `user_id`
+  (tabla `claims`) y los conflictos abiertos (tabla `conflicts`). Sin `pepper`,
+  no es reversible.
+- Lo que escribe el usuario no se guarda ni se registra en logs.
 
-## Flujo del listado (TXT)
-El bot **nunca lee PDF**. Los PDF se convierten una vez a TXT:
-
-```sh
-uv run verificador-bot extract [carpeta_pdf] [salida_txt]
-```
-
-- Sin argumentos: lee los PDF de `docs/` y escribe `docs/aprobados.txt`
-  (nombres y 4 cifras, sin duplicados).
-- El bot lee la ruta `path` de `[roster-settings]` (por defecto
-  `docs/aprobados.txt`).
-- Repetir la conversión solo si cambian los PDF.
-
-## Instalación
+## Instalación y ejecución
 Requisitos: Python 3.12 y [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync
-cp config/config.toml.template config/config.toml
+cp config/config.toml.template config/config.toml   # editar con los valores reales
+uv run python -m verificador_bot.extract [carpeta_pdf] [salida_txt]   # una vez; por defecto docs/ -> docs/aprobados.txt
+uv run verificador-bot
 ```
 
-Después editar `config/config.toml` con los valores reales. No subir
-`config/config.toml` al repositorio (contiene el token y el pepper).
+- La configuración se lee al arrancar: reiniciar el bot tras editarla.
 
-## Configuración (`config/config.toml`)
-Todos los parámetros están en `config/config.toml`, copiado desde
-`config/config.toml.template`. No se usan variables de entorno.
-El fichero es obligatorio; si falta o un valor no es válido, el bot no arranca.
+## Configuración
+Todo se define en `config/config.toml` (copiado de la plantilla). Si falta el fichero o un valor no es válido, el bot no
+arranca. `config/config.toml` contiene secretos y no se versiona.
 
 **`[bot-settings]`**
-| Clave | Descripción |
-|---|---|
-| `log-level` | Nivel de log: `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`. |
-| `max-attempts` | Intentos fallidos permitidos antes de bloquear (por defecto `3`). |
-| `attempts-ttl-seconds` | Segundos hasta que caducan los intentos fallidos (por defecto `3600`). |
-| `use-webhooks` | `false` = polling (por defecto); `true` = webhook. Ver "Modos de recepción". |
-| `webhook-url` | URL pública HTTPS a la que Telegram envía las actualizaciones (solo con webhook). |
-| `webhook-listen` | Dirección local donde escucha el bot (por defecto `127.0.0.1`). |
-| `webhook-port` | Puerto local donde escucha el bot (por defecto `8080`). |
-| `webhook-url-path` | Ruta añadida a `webhook-url` y comprobada por el servidor. Puede ser vacía. |
-| `webhook-secret-token` | (opcional) Secreto que Telegram envía en la cabecera `X-Telegram-Bot-Api-Secret-Token`. |
 
-**`[telegram-settings]`**
+| Clave | Por defecto | Descripción |
+|---|---|---|
+| `log-level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`. |
+| `max-attempts` | `3` | Intentos fallidos permitidos antes de bloquear. |
+| `attempts-ttl-seconds` | `3600` | Segundos hasta que caducan los intentos fallidos. |
+| `use-webhooks` | `false` | `false` = polling; `true` = webhook. |
+| `webhook-url` | - | URL pública HTTPS. Obligatoria si `use-webhooks = true`. |
+| `webhook-listen` | `127.0.0.1` | Dirección local donde escucha el bot. |
+| `webhook-port` | `8080` | Puerto local donde escucha el bot. |
+| `webhook-url-path` | `""` | Ruta añadida a `webhook-url`. Puede ser vacía. |
+| `webhook-secret-token` | - | Opcional. Cabecera `X-Telegram-Bot-Api-Secret-Token`. |
+| `clean-service-messages` | `true` | Borra mensajes de entrada/salida en el grupo (requiere "Eliminar mensajes"). |
+
+- **Polling** (por defecto): el bot consulta a Telegram. No necesita puertos
+  ni URL pública.
+- **Webhook**: Telegram envía las actualizaciones a `webhook-url` +
+  `webhook-url-path`. Poner delante un reverse proxy (nginx, Caddy...) que sirva
+  HTTPS y reenvíe al `webhook-listen:webhook-port` del bot. No exponer el puerto
+  directamente.
+
+**`[telegram-settings]`** (todas obligatorias)
+
 | Clave | Descripción |
 |---|---|
 | `token` | Token del bot (@BotFather). |
-| `admin-ids` | Lista de IDs de usuario con privilegios de admin. |
-| `admin-chat-id` | ID del chat de admins (conflictos y `/estado`). |
+| `admin-ids` | Lista de IDs de usuario admin. |
+| `admin-chat-id` | ID del chat de admins (conflictos y panel). |
 | `group-id` | ID del grupo privado de aprobados. |
-| `group-invite-url` | Enlace de invitación al grupo, mostrado a quien se verifica. |
+| `group-invite-url` | Enlace de invitación, mostrado a quien se verifica. |
 
 **`[roster-settings]`**
-| Clave | Descripción |
-|---|---|
-| `convocatoria` | Nombre de la convocatoria, mostrado en los mensajes a usuarios. |
-| `path` | TXT del listado, una línea por persona (nombre y 4 cifras). |
-| `pepper` | Secreto del HMAC, mínimo 16 caracteres. |
+
+| Clave | Por defecto | Descripción |
+|---|---|---|
+| `convocatoria` | - | Nombre de la convocatoria, usado en los mensajes. |
+| `path` | `docs/aprobados.txt` | TXT del listado, una persona por línea. |
+| `pepper` | - | Secreto del HMAC. Mínimo 16 caracteres. |
 
 **`[paths-settings]`** (opcional)
-| Clave | Descripción |
-|---|---|
-| `data-dir` | Carpeta de datos de ejecución (base SQLite). Por defecto `data`. |
-| `database` | Override de la ruta de la base SQLite. Por defecto `<data-dir>/verificador.db`. |
+
+| Clave | Por defecto | Descripción |
+|---|---|---|
+| `data-dir` | `data` | Carpeta de datos de ejecución. |
+| `database` | `<data-dir>/verificador.db` | Override de la ruta SQLite. |
+
+**`[telethon-settings]`** (opcional, solo para Auditar miembros)
+
+| Clave | Por defecto | Descripción |
+|---|---|---|
+| `api-id` | - | ID de aplicación de my.telegram.org. Va junto con `api-hash`. |
+| `api-hash` | - | Hash de aplicación de my.telegram.org. |
+| `session-path` | `<data-dir>/telethon.session` | Fichero de sesión. |
 
 Ejemplo mínimo:
 
@@ -103,52 +112,60 @@ convocatoria = "Convocatoria 2026"
 pepper = "cadena-secreta-larga-aleatoria"
 ```
 
-## Setup en Telegram
-1. Crear el bot con @BotFather. Desactivar "Allow Groups" tras añadirlo.
-2. En el grupo, hacer admin al bot con permisos de invitar y restringir miembros.
-3. Crear un enlace de invitación con "Solicitar aprobación de admin".
-   Revocar los enlaces antiguos y quitar a los miembros normales el permiso
-   de añadir miembros.
-4. Crear un chat de admins aparte y usar su ID como `admin-chat-id`.
-
-## Modos de recepción
-- **Polling** (`use-webhooks = false`, por defecto): el bot pregunta a
-  Telegram por nuevas actualizaciones. No necesita puertos ni URL pública.
-- **Webhook** (`use-webhooks = true`): Telegram envía las actualizaciones a
-  `webhook-url` + `webhook-url-path`. El bot escucha en
-  `webhook-listen:webhook-port` (HTTP local). Hay que poner un reverse proxy
-  (nginx, Caddy, etc.) delante que sirva HTTPS públicamente y reenvíe a ese
-  host y puerto. No exponer el puerto del bot directamente.
+## Configuración en Telegram
+1. Crear el bot con @BotFather y poner su token en `token`.
+2. Añadir el bot al grupo de aprobados como admin con los permisos
+   "Invitar usuarios", "Bloquear usuarios" y "Eliminar mensajes".
+3. En el grupo, crear un enlace de invitación con "Solicitar aprobación de
+   admin". Revocar los enlaces antiguos y quitar a los miembros normales el
+   permiso de añadir miembros.
+4. Crear un chat de admins aparte, añadir el bot y usar su ID en
+   `admin-chat-id`. Poner los IDs de los admins en `admin-ids`.
 
 ## Comandos
-Los comandos se publican en Telegram al arrancar el bot y se eliminan al
-pararlo.
 
 | Comando | Dónde | Función |
 |---|---|---|
 | `/start` | privado | Inicia la verificación. |
-| `/verificar` | privado | Campaña: verifica a miembros que ya estaban en el grupo. |
-| `/estado` | chat de admins | Muestra cuántos miembros faltan por verificar. |
-| `/ayuda` | privado y chat de admins | Lista los comandos disponibles. |
+| `/verificar` | privado | Verifica a miembros que ya estaban en el grupo. |
+| `/ayuda` | cualquier chat | Lista los comandos disponibles. |
+| `/estado` | chat de admins | Recuento de miembros sin verificar. |
+| `/admin` | chat de admins | Panel con botones. |
 
-`/ayuda` se genera automáticamente desde el registro de comandos
-(`src/verificador_bot/commands.py`). Para añadir un comando, registrarlo
-en ese módulo con su handler; aparecerá en la ayuda y en el menú de Telegram.
+El menú de comandos se publica en Telegram al arrancar y se elimina al parar.
+`/ayuda` se genera desde la misma lista de comandos.
 
-Ejecución:
+## Panel de admin (`/admin`)
+Solo responde en el chat de admins y a los IDs de `admin-ids`.
 
-```sh
-uv run verificador-bot run
-```
+- **Estado**: recuento de miembros sin verificar.
+- **Auditar miembros**: lista los miembros del grupo sin verificar (admins y
+  bots excluidos). Solo lectura: no expulsa a nadie ni guarda nada. Si el
+  listado es largo, llega como `no_verificados.txt`.
+- **Comprobar listado**: valida el TXT del listado.
 
-Validar el listado TXT antes de arrancar (opcional):
+### Auditar miembros: requisitos
+- Cuenta de Telegram **dedicada**, miembro del grupo.
+- `api-id` y `api-hash` en `[telethon-settings]`.
+- Login único, por terminal (el código no se puede escribir por Telegram):
+  ```sh
+  uv run python -m verificador_bot.login
+  ```
+  En Docker:
+  ```sh
+  docker compose -f docker/docker-compose.yaml run --rm -it --entrypoint python bot -m verificador_bot.login
+  ```
+- El fichero de sesión da acceso completo a esa cuenta. Debe quedar en `data/`
+  (ignorado por git), nunca en la imagen, con `chmod 600`.
 
-```sh
-uv run verificador-bot check-roster [--path docs/aprobados.txt] [--verbose]
-```
+### Flujo de una campaña
+1. Anunciar a los miembros que usen `/verificar` en privado.
+2. Esperar el plazo para que se verifiquen.
+3. Pulsar **Auditar miembros** en el panel para ver quién falta.
+4. Expulsión manual por un admin.
 
 ## Docker
-Imagen multietapa definida en `docker/Dockerfile` (target `final`), con
+Imagen definida en `docker/Dockerfile` (target `final`), con
 `docker/docker-compose.yaml`.
 
 ```sh
@@ -158,25 +175,21 @@ docker compose -f docker/docker-compose.yaml logs -f
 docker compose -f docker/docker-compose.yaml down
 ```
 
-Volúmenes montados desde el host:
+Volúmenes desde el host:
 - `../config` → `/app/config` (solo lectura): `config.toml`.
-- `../docs` → `/app/docs` (solo lectura): listado TXT (`aprobados.txt`).
-- `../data` → `/app/data`: base SQLite. Es la única ruta escribible
-  (el contenedor tiene el FS de solo lectura).
+- `../docs` → `/app/docs` (solo lectura): listado TXT.
+- `../data` → `/app/data`: base SQLite y sesión de Telethon. Es la única ruta
+  escribible (FS de solo lectura).
 
 Requisitos en el host:
-- `data/` debe existir y ser escribible por uid 1000 (el contenedor corre
-  como `1000:1000`): `mkdir -p data && sudo chown 1000:1000 data`.
-- En `config.toml`, `[paths-settings]` `data-dir` debe quedarse en `data`
-  (la ruta que está montada como volumen).
-- Para webhook, descomentar `ports` en el compose, poner
-  `webhook-listen = "0.0.0.0"` en `config.toml` y dejar el reverse proxy
-  delante. Con polling no hacen falta puertos.
+- `data/` debe existir y ser escribible por uid 1000 (el contenedor corre como
+  `1000:1000`): `mkdir -p data && sudo chown 1000:1000 data`.
+- `data-dir` debe quedarse en `data`.
+- Con webhook: descomentar `ports` en el compose y poner
+  `webhook-listen = "0.0.0.0"` en `config.toml`. Con polling no hacen falta
+  puertos.
 
 ## Límites
-- Los datos del listado son públicos: nombre y 4 cifras pueden aparecer en
-  el PDF. Alguien con el PDF podría suplantar a otra persona. Mitigación:
-  una sola cuenta por entrada y revisión manual de conflictos por un admin.
-- La API de Telegram no permite listar miembros. El bot sabe cuántos faltan
-  (`/estado`), no quiénes. La revisión y expulsión de quien no se verifique
-  la hacen los admins.
+- Los datos del listado son públicos (nombre y 4 cifras). Quien tenga el PDF
+  podría suplantar a otra persona. Mitigación: una cuenta por entrada y revisión
+  manual de conflictos por un admin.

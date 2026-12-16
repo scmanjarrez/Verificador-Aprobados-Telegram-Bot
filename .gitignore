@@ -197,3 +197,5 @@ pyrightconfig.json
 # Config and runtime data
 config/config.toml
 data/
+*.session
+*.session-journal

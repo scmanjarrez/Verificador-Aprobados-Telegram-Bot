@@ -89,6 +89,7 @@ class BotSection(BaseModel):
         webhook_port: Local port the webhook server listens on.
         webhook_url_path: URL path served by the webhook server.
         webhook_secret_token: Optional secret token checked on webhooks.
+        clean_service_messages: Whether group service messages are deleted.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -133,6 +134,10 @@ class BotSection(BaseModel):
     webhook_secret_token: str | None = Field(
         default=None,
         description="Optional secret token checked on incoming webhooks.",
+    )
+    clean_service_messages: bool = Field(
+        default=True,
+        description="Whether group service messages are deleted.",
     )
 
     @model_validator(mode="after")
@@ -226,6 +231,51 @@ class PathsSection(BaseModel):
     )
 
 
+class TelethonSection(BaseModel):
+    """Telethon settings read from the optional 'telethon-settings' section.
+
+    Attributes:
+        api_id: Telegram application identifier, needed by 'audit'.
+        api_hash: Telegram application hash, needed by 'audit'.
+        session_path: Optional Telethon session file override.
+    """
+
+    model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
+
+    api_id: PositiveInt | None = Field(
+        default=None,
+        description="Telegram application identifier, needed by 'audit'.",
+    )
+    api_hash: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Telegram application hash, needed by 'audit'.",
+    )
+    session_path: Path | None = Field(
+        default=None,
+        description=(
+            "Optional Telethon session file override. Defaults to"
+            " 'telethon.session' inside 'data-dir' when unset."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_api_pair(self) -> Self:
+        """Require api-id and api-hash to be set together.
+
+        Returns:
+            The validated section instance.
+
+        Raises:
+            ValueError: If only one of api-id or api-hash is set.
+        """
+        if (self.api_id is None) != (self.api_hash is None):
+            missing = "api-hash" if self.api_id is not None else "api-id"
+            msg = f"{missing} is required when the other key is set"
+            raise ValueError(msg)
+        return self
+
+
 class TomlConfig(BaseModel):
     """Raw TOML document layout, one model per kebab-case section.
 
@@ -234,6 +284,7 @@ class TomlConfig(BaseModel):
         telegram_settings: Telegram settings.
         roster_settings: Roster and secret settings.
         paths_settings: Filesystem locations.
+        telethon_settings: Optional Telethon settings for 'audit'.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -249,6 +300,12 @@ class TomlConfig(BaseModel):
     )
     paths_settings: PathsSection = Field(
         description="Filesystem locations, read from 'paths-settings'.",
+    )
+    telethon_settings: TelethonSection | None = Field(
+        default=None,
+        description=(
+            "Optional Telethon settings, read from 'telethon-settings'."
+        ),
     )
 
 
@@ -274,6 +331,10 @@ class Settings(BaseModel):
         webhook_port: Local port the webhook server listens on.
         webhook_url_path: URL path served by the webhook server.
         webhook_secret_token: Optional secret token checked on webhooks.
+        clean_service_messages: Whether group service messages are deleted.
+        telethon_api_id: Telegram application identifier, or None when unset.
+        telethon_api_hash: Telegram application hash, or None when unset.
+        telethon_session_path: Path to the Telethon session file.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
@@ -337,6 +398,22 @@ class Settings(BaseModel):
         default=None,
         description="Optional secret token checked on incoming webhooks.",
     )
+    clean_service_messages: bool = Field(
+        default=True,
+        description="Whether group service messages are deleted.",
+    )
+    telethon_api_id: int | None = Field(
+        default=None,
+        description="Telegram application identifier, or None when unset.",
+    )
+    telethon_api_hash: str | None = Field(
+        default=None,
+        description="Telegram application hash, or None when unset.",
+    )
+    telethon_session_path: Path = Field(
+        default=Path("data/telethon.session"),
+        description="Path to the Telethon session file.",
+    )
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -399,8 +476,13 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
     roster = config.roster_settings
     paths = config.paths_settings
     bot = config.bot_settings
+    telethon = config.telethon_settings or TelethonSection()
     database = paths.database or paths.data_dir / "verificador.db"
+    session = telethon.session_path or paths.data_dir / "telethon.session"
     return Settings(
+        telethon_api_id=telethon.api_id,
+        telethon_api_hash=telethon.api_hash,
+        telethon_session_path=session,
         bot_token=telegram.token,
         group_id=telegram.group_id,
         admin_chat_id=telegram.admin_chat_id,
@@ -419,4 +501,5 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
         webhook_port=bot.webhook_port,
         webhook_url_path=bot.webhook_url_path,
         webhook_secret_token=bot.webhook_secret_token,
+        clean_service_messages=bot.clean_service_messages,
     )

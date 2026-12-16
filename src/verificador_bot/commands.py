@@ -43,6 +43,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="Cuántos miembros faltan por verificar",
         admin=True,
     ),
+    CommandSpec(
+        name="admin",
+        description="Panel de administración con botones",
+        admin=True,
+    ),
 )
 
 

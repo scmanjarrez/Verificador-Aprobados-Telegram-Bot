@@ -281,6 +281,37 @@ async def on_conflict_callback(
     )
 
 
+async def estado_text(context: ContextTypes.DEFAULT_TYPE) -> str:
+    """Build the membership counts report for the admin chat.
+
+    Args:
+        context: Callback context of the current handler.
+
+    Returns:
+        The report with member, verified and pending counts only.
+    """
+    state = get_state(context)
+    group_id = state.settings.group_id
+    total = await context.bot.get_chat_member_count(group_id)
+    admins = await context.bot.get_chat_administrators(group_id)
+    humans = max(total - len(admins), 0)
+
+    active = 0
+    for user_id in state.store.claimed_user_ids():
+        try:
+            member = await context.bot.get_chat_member(group_id, user_id)
+        except TelegramError:
+            continue
+        if member.status in _ACTIVE_STATUSES:
+            active += 1
+
+    return (
+        f"Miembros sin admins ni bots: {humans}\n"
+        f"Verificados activos: {active}\n"
+        f"Pendientes de verificar: {max(humans - active, 0)}"
+    )
+
+
 async def on_estado(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
@@ -299,25 +330,7 @@ async def on_estado(
     if not is_admin(state.settings, chat.id, user.id):
         return
 
-    group_id = state.settings.group_id
-    total = await context.bot.get_chat_member_count(group_id)
-    admins = await context.bot.get_chat_administrators(group_id)
-    humans = max(total - len(admins), 0)
-
-    active = 0
-    for user_id in state.store.claimed_user_ids():
-        try:
-            member = await context.bot.get_chat_member(group_id, user_id)
-        except TelegramError:
-            continue
-        if member.status in _ACTIVE_STATUSES:
-            active += 1
-
-    _ = await message.reply_text(
-        f"Miembros sin admins ni bots: {humans}\n"
-        f"Verificados activos: {active}\n"
-        f"Pendientes de verificar: {max(humans - active, 0)}",
-    )
+    _ = await message.reply_text(await estado_text(context))
 
 
 def build_admin_handlers() -> list[
