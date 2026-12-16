@@ -1,0 +1,24 @@
+name: verificador-bot
+
+services:
+  bot:
+    image: telegram:verificador-bot
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: final
+    # owner of ../config and ../data on the host
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true                   # process reaping and signal forwarding
+    read_only: true              # immutable root FS; only /app/data is writable
+    # Webhook mode only: publish the port to localhost so a reverse proxy
+    # (nginx, Caddy, ...) can forward HTTPS traffic to it. Set
+    # webhook-listen = "0.0.0.0" in config.toml so the bot listens inside
+    # the container. Polling mode needs no ports.
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+    volumes:
+      - ../config:/app/config:ro # config.toml (token, pepper, ids)
+      - ../docs:/app/docs:ro     # roster TXT (aprobados.txt)
+      - ../data:/app/data        # SQLite database, only writable path

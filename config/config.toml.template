@@ -1,0 +1,53 @@
+# Verificador bot configuration template.
+# Copy to config/config.toml and fill in real values (do not commit secrets).
+
+# General bot settings.
+[bot-settings]
+# Log level: DEBUG, INFO, WARNING, ERROR or CRITICAL (normalized to uppercase).
+log-level = "INFO"
+# Failed verification attempts allowed before a user is blocked (1 or more).
+max-attempts = 3
+# Seconds before failed attempts expire (1 or more).
+attempts-ttl-seconds = 3600
+# Update delivery: false = polling (default), true = webhook.
+use-webhooks = false
+# Public HTTPS URL Telegram posts updates to (used only when use-webhooks = true).
+webhook-url = "https://example.com"
+# Local address the bot listens on for webhook requests (put a reverse proxy in front).
+webhook-listen = "127.0.0.1"
+# Local port the bot listens on for webhook requests.
+webhook-port = 8080
+# Path appended to webhook-url and matched by the server (optional, may be empty).
+webhook-url-path = ""
+# Optional secret sent by Telegram in X-Telegram-Bot-Api-Secret-Token header.
+# webhook-secret-token = "REPLACE_WITH_RANDOM_SECRET"
+
+# Telegram settings.
+[telegram-settings]
+# Telegram bot API token.
+token = "REPLACE_WITH_BOT_TOKEN"
+# Telegram user IDs with administrator privileges.
+admin-ids = [123456789]
+# Telegram chat ID where admin notifications are sent.
+admin-chat-id = -1000000000000
+# Telegram ID of the group users must be verified in.
+group-id = -1000000000000
+# Invite link to the group, shown to verified users.
+group-invite-url = "https://t.me/+REPLACE_WITH_INVITE_CODE"
+
+# Roster settings.
+[roster-settings]
+# Name of the call (convocatoria), shown in user messages.
+convocatoria = "REPLACE_WITH_CONVOCATORIA"
+# Path to the roster file (one name and 4 letters per line).
+path = "docs/aprobados.txt"
+# Secret pepper used to hash verification data (at least 16 characters).
+pepper = "REPLACE_WITH_PEPPER_AT_LEAST_16_CHARS"
+
+# Data file locations (optional section; these are the default values).
+[paths-settings]
+# Application data lives here: database and other runtime files.
+# config/ holds configuration only.
+data-dir = "data"
+# Optional override; defaults to <data-dir>/verificador.db.
+# database = "data/verificador.db"
