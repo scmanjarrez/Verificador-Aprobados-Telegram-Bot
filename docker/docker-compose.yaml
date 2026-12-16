@@ -20,5 +20,7 @@ services:
     #   - "127.0.0.1:8080:8080"
     volumes:
       - ../config:/app/config:ro # config.toml (token, pepper, ids)
-      - ../docs:/app/docs:ro     # roster TXT (aprobados.txt)
-      - ../data:/app/data        # SQLite database, only writable path
+      - ../docs/aprobados.txt:/app/docs/aprobados.txt:ro # roster TXT only; PDFs are not needed in the container
+      # SQLite database and Telethon session (e.g. data/audit.session); must be a directory mount
+      # because SQLite creates journal files next to them
+      - ../data:/app/data
