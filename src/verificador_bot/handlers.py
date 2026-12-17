@@ -21,11 +21,20 @@ from telegram.ext import (
 
 from verificador_bot.admin import is_admin
 from verificador_bot.commands import help_text
+from verificador_bot.offline import START_PREFIX, handle_offline_start
 from verificador_bot.state import get_state
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
 _NO_URL_TEXT: Final[str] = "Pide a la organización el enlace de verificación."
+_INVITE_TEXT: Final[str] = (
+    "Tras verificarte recibirás un enlace personal de invitación "
+    "de un solo uso."
+)
+_OFFLINE_TEXT: Final[str] = (
+    "¿No tienes certificado digital? Contacta con un admin para validar "
+    "tu justificante de inscripción sin certificado (/offline)."
+)
 REPO_URL: Final[str] = (
     "https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot"
 )
@@ -63,7 +72,8 @@ async def on_start(
     """Explain how to get the personal invite link to the group.
 
     Only private chats are answered. The text includes the verification
-    URL when one is configured.
+    URL when one is configured. A start payload with the offline prefix
+    is delegated to the offline redemption flow.
 
     Args:
         update: Incoming /start command.
@@ -74,6 +84,10 @@ async def on_start(
     if message is None or chat is None:
         return
     if chat.type != ChatType.PRIVATE:
+        return
+    if context.args and context.args[0].startswith(START_PREFIX):
+        payload = context.args[0][len(START_PREFIX) :]
+        await handle_offline_start(update, context, payload)
         return
     settings = get_state(context).settings
     intro = (
@@ -87,10 +101,9 @@ async def on_start(
         markup = _verification_keyboard(settings.verification_url)
     else:
         lines.append(_NO_URL_TEXT)
-    lines.append(
-        "Tras verificarte recibirás un enlace personal de invitación "
-        "de un solo uso.",
-    )
+    lines.append(_INVITE_TEXT)
+    if settings.offline_web_url:
+        lines.append(_OFFLINE_TEXT)
     _ = await message.reply_text(
         "\n\n".join(lines),
         reply_markup=markup,

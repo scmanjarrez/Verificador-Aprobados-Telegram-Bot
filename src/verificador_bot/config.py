@@ -24,6 +24,9 @@ DEFAULT_CONFIG_PATH: Final[Path] = Path("config/config.toml")
 _PEPPER_MIN_LENGTH: Final[int] = 16
 """Minimum number of characters accepted for the pepper secret."""
 
+_CODE_KEY_MIN_LENGTH: Final[int] = 32
+"""Minimum number of characters accepted for the offline code key."""
+
 
 def _upper(value: object) -> object:
     """Return the upper-case version of a string value.
@@ -195,6 +198,46 @@ class RosterSection(BaseModel):
     )
 
 
+class OfflineSection(BaseModel):
+    """Offline verification settings from the 'offline-settings' section.
+
+    Attributes:
+        web_url: URL of the offline web, empty when the method is disabled.
+        code_key: Secret shared with the offline web, at least 32 characters.
+        code_ttl_seconds: Validity period of an offline code in seconds.
+    """
+
+    model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
+
+    web_url: str = Field(
+        default="",
+        description="URL of the offline web; empty disables the method.",
+    )
+    code_key: str = Field(
+        default="",
+        description="Secret shared with the offline web, at least 32 chars.",
+    )
+    code_ttl_seconds: PositiveInt = Field(
+        default=86400,
+        description="Validity period of an offline code in seconds.",
+    )
+
+    @model_validator(mode="after")
+    def _check_code_key(self) -> Self:
+        """Require a long enough code key when the offline web is set.
+
+        Returns:
+            The validated section instance.
+
+        Raises:
+            ValueError: If the web URL is set and the code key is too short.
+        """
+        if self.web_url.strip() and len(self.code_key) < _CODE_KEY_MIN_LENGTH:
+            msg = "code-key must have at least 32 characters"
+            raise ValueError(msg)
+        return self
+
+
 class PathsSection(BaseModel):
     """Filesystem locations read from the 'paths-settings' section.
 
@@ -226,6 +269,7 @@ class TomlConfig(BaseModel):
         telegram_settings: Telegram settings.
         roster_settings: Roster and secret settings.
         paths_settings: Filesystem locations.
+        offline_settings: Offline verification settings, optional.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -241,6 +285,12 @@ class TomlConfig(BaseModel):
     )
     paths_settings: PathsSection = Field(
         description="Filesystem locations, read from 'paths-settings'.",
+    )
+    offline_settings: OfflineSection = Field(
+        default_factory=OfflineSection,
+        description=(
+            "Offline verification settings, read from 'offline-settings'."
+        ),
     )
 
 
@@ -264,6 +314,9 @@ class Settings(BaseModel):
         webhook_secret_token: Optional secret token checked on webhooks.
         clean_service_messages: Whether group service messages are deleted.
         verification_url: Verification web URL shown by the /start command.
+        offline_web_url: Offline web URL, empty when the method is disabled.
+        offline_code_key: Secret shared with the offline web.
+        offline_code_ttl_seconds: Validity period of an offline code.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
@@ -322,6 +375,18 @@ class Settings(BaseModel):
     verification_url: str = Field(
         default="",
         description="Verification web URL shown by the /start command.",
+    )
+    offline_web_url: str = Field(
+        default="",
+        description="Offline web URL, empty when the method is disabled.",
+    )
+    offline_code_key: str = Field(
+        default="",
+        description="Secret shared with the offline web.",
+    )
+    offline_code_ttl_seconds: int = Field(
+        default=86400,
+        description="Validity period of an offline code in seconds.",
     )
 
 
@@ -385,6 +450,7 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
     roster = config.roster_settings
     paths = config.paths_settings
     bot = config.bot_settings
+    offline = config.offline_settings
     database = paths.database or paths.data_dir / "verificador.db"
     return Settings(
         bot_token=telegram.token,
@@ -403,4 +469,7 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
         webhook_secret_token=bot.webhook_secret_token,
         clean_service_messages=bot.clean_service_messages,
         verification_url=bot.verification_url,
+        offline_web_url=offline.web_url,
+        offline_code_key=offline.code_key,
+        offline_code_ttl_seconds=offline.code_ttl_seconds,
     )

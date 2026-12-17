@@ -15,14 +15,22 @@ def test_public_menu_excludes_admin_commands() -> None:
     """Check that the public menu omits admin-only commands."""
     names = [cmd.command for cmd in commands.bot_commands(admin=False)]
 
-    assert names == ["start", "ayuda", "fuente"]
+    assert names == ["start", "ayuda", "fuente", "offline"]
 
 
 def test_admin_menu_includes_admin_commands() -> None:
     """Check that the admin menu includes every registered command."""
     names = [cmd.command for cmd in commands.bot_commands(admin=True)]
 
-    assert names == ["start", "ayuda", "fuente", "estado", "enlaces"]
+    assert names == [
+        "start",
+        "ayuda",
+        "fuente",
+        "offline",
+        "estado",
+        "enlaces",
+        "codigo",
+    ]
     assert len(names) == len(commands.COMMANDS)
 
 
@@ -46,11 +54,11 @@ def test_help_text_shows_admin_section_for_admins() -> None:
     assert "/enlaces" in text
 
 
-def test_admin_only_commands_are_enlaces_and_estado() -> None:
+def test_admin_only_commands_are_estado_enlaces_and_codigo() -> None:
     """Check that the admin-only commands are exactly the expected ones."""
     admin_names = {spec.name for spec in commands.COMMANDS if spec.admin}
 
-    assert admin_names == {"estado", "enlaces"}
+    assert admin_names == {"estado", "enlaces", "codigo"}
 
 
 def test_help_text_reflects_monkeypatched_commands(

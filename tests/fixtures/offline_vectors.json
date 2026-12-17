@@ -1,0 +1,82 @@
+[
+  {
+    "name": "tilde_simple",
+    "input": "GARCÍA JUAN LÓPEZ",
+    "digits": "1234",
+    "key": "GARCIA JUAN LOPEZ|1234",
+    "h": "ZFfcLX4FtHX5LIfhWkrpkg",
+    "code": "54VGEXTW",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "Fgk2H8mDtZjSaHkvnbtgiw"
+  },
+  {
+    "name": "enie",
+    "input": "NOÑO NÚÑEZ DE LA TORRE",
+    "digits": "0042",
+    "key": "NONO NUNEZ TORRE|0042",
+    "h": "33J_8Hx5gdplzwWd08OSCA",
+    "code": "4SOIVGG5",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "S3aQr-jc7pTVtTRfs4-Wwg"
+  },
+  {
+    "name": "particula_del_orden_apellidos",
+    "input": "ANA MARTÍNEZ DEL VALLE",
+    "digits": "5678",
+    "key": "ANA MARTINEZ VALLE|5678",
+    "h": "rjTr5Y-esD3G_0mS9xqSPA",
+    "code": "XRAGM4TZ",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "yZFlaLbPDItL7b0l781llw"
+  },
+  {
+    "name": "particula_del_orden_nombre_primero",
+    "input": "ANA DEL VALLE MARTÍNEZ",
+    "digits": "5678",
+    "key": "ANA MARTINEZ VALLE|5678",
+    "h": "rjTr5Y-esD3G_0mS9xqSPA",
+    "code": "5M5ET4FW",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "eYpQ1ymAow1lTSEGpNfoTg"
+  },
+  {
+    "name": "guion_apostrofo",
+    "input": "O'CONNOR-RUIZ, PEDRO",
+    "digits": "9012",
+    "key": "CONNOR O PEDRO RUIZ|9012",
+    "h": "4pxZvXIAlVw06PTplxcWmA",
+    "code": "ID2DIKJW",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "ENt9OWtPbY1o0iyWxls0IQ"
+  },
+  {
+    "name": "particulas_los_y",
+    "input": "JOSÉ MARÍA PÉREZ Y SANTOS",
+    "digits": "3456",
+    "key": "JOSE MARIA PEREZ SANTOS|3456",
+    "h": "mFEktnY3laYHx6HV_4-Bcw",
+    "code": "2C5GGA3N",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "ZIjIa9kGeQBfQg8eRavhaA"
+  },
+  {
+    "name": "orden_distinto_misma_key",
+    "input": "GÓMEZ LUIS PÉREZ",
+    "digits": "9876",
+    "key": "GOMEZ LUIS PEREZ|9876",
+    "h": "Yw4KEL_uw8nosSitHIxt7w",
+    "code": "PEQV6XIL",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "AkHSd41tdWZFOz0qVvbKHg"
+  },
+  {
+    "name": "apellidos_nombre_coma",
+    "input": "GÓMEZ PÉREZ, LUIS",
+    "digits": "9876",
+    "key": "GOMEZ LUIS PEREZ|9876",
+    "h": "Yw4KEL_uw8nosSitHIxt7w",
+    "code": "UYQGM7IQ",
+    "code_key": "vectors-only-not-a-secret-key-0123456789",
+    "mac": "Gsbk3fTuRZh-soKpD4L_aw"
+  }
+]

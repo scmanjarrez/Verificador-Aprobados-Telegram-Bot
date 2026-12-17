@@ -26,6 +26,7 @@ from verificador_bot.config import Settings, get_settings
 from verificador_bot.handlers import build_handlers
 from verificador_bot.invites import build_invite_handlers
 from verificador_bot.links import build_links_handlers
+from verificador_bot.offline import build_offline_handlers
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
 
@@ -133,6 +134,7 @@ def _run_bot() -> None:
             *build_admin_handlers(),
             *build_invite_handlers(),
             *build_links_handlers(),
+            *build_offline_handlers(),
             *build_cleanup_handlers(),
         ]:
             application.add_handler(handler)

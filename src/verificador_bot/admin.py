@@ -76,14 +76,25 @@ def estado_text(context: ContextTypes.DEFAULT_TYPE) -> str:
     Returns:
         The report with generated, used and unused invite link counts.
     """
-    store = get_state(context).store
+    state = get_state(context)
+    store = state.store
     generated = store.count_invites()
     used = store.count_used()
-    return (
+    text = (
         f"Enlaces generados: {generated}\n"
         f"Enlaces usados: {used}\n"
         f"Sin usar: {generated - used}"
     )
+    settings = state.settings
+    if settings.offline_web_url:
+        stats = store.code_stats(settings.offline_code_ttl_seconds)
+        text += (
+            f"\nCódigos generados: {stats.created}"
+            f"\nAtados: {stats.bound}"
+            f"\nCanjeados: {stats.used}"
+            f"\nCaducados: {stats.expired}"
+        )
+    return text
 
 
 async def on_estado(

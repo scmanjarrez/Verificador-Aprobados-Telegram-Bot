@@ -36,6 +36,66 @@ GARCIA LOPEZ, JUAN;1234;https://t.me/+AbCdEf123
 ligado a un enlace de acceso) y está en disco en el servidor. Compartirlo solo con
 quien deba cargarlo en la web, borrarlo cuando ya no haga falta y no versionarlo.
 
+## Método offline (justificante IPS)
+Alternativa a la web FNMT para quien no tiene certificado digital pero sí el
+justificante de inscripción IPS (PDF firmado por el sello de la AEAD). Reutiliza el
+mismo enlace personal de cada persona.
+
+Flujo en 4 pasos:
+1. El usuario contacta con un admin (fuera del bot). El admin, por privado, envía
+   `/codigo`: el bot responde con un código de un solo uso (8 caracteres).
+2. El usuario, por privado, envía `/offline CÓDIGO` al bot. El bot responde con el
+   botón «Abrir verificador».
+3. En la web offline, el usuario elige su PDF. La validación se hace en el navegador
+   y, si es correcta, el botón «Volver a Telegram» abre el bot con `/start off_…`.
+4. El bot comprueba el código y la persona del listado, y envía al usuario su
+   enlace personal. Desde ahí sigue el flujo normal (solicitud de unión al grupo).
+
+Un código caduca a los `code-ttl-seconds`, se usa una sola vez y queda atado a la
+cuenta que lo canjeó. Si el admin o el usuario ven un código de otra cuenta, el bot
+rechaza y avisa a los admins.
+
+### Privacidad del método offline
+- El PDF y el DNI completo **nunca salen del navegador**.
+- El bot recibe solo un hash (`h`) de nombre y cifras, y un `mac` que prueba que el
+  código lo generó un admin. No recibe ningún otro dato del justificante.
+- La web no contiene el listado ni el `pepper`.
+- La web declara CSP `connect-src 'none'`: no puede enviar nada por red; el token
+  viaja solo por el enlace `t.me` que pulsa el usuario.
+
+### Límites del modelo de confianza
+- La clave de firma de la web (`code-key`) está en el JavaScript publicado. Con las
+  DevTools se podría falsificar el token. Aceptado: se confía en la buena fe del
+  usuario y en el filtro humano (el admin entrega el código tras mirar el caso).
+- No se comprueba si IPS permite editar NIF o nombre en el justificante.
+- Doble entrada imposible: un enlace por persona, atado a la primera cuenta que lo
+  usa (FNMT u offline).
+- Rotación de certificados: el sello de la AEAD y la CA intermedia caducan entre
+  2028 y 2030. Al rotarlos hay que actualizar `web-offline/public/certs/` y
+  reconstruir la web.
+- Si cambia `code-key` hay que reconstruir y redesplegar la web: el bot y la web
+  deben usar el mismo secreto.
+- Las personas inscritas en papel no tienen justificante: solo FNMT o caso manual.
+
+### Cómo usar la web
+Para el usuario final:
+1. Pedir un código a un admin (fuera del bot).
+2. Enviar `/offline CÓDIGO` al bot por privado y pulsar «Abrir verificador». La web
+   solo funciona desde ese botón (lleva el `#c=…`); abrirla a mano no sirve.
+3. Elegir el justificante PDF de inscripción IPS: el firmado, sin editar ni reescanear.
+4. Si todo va bien, pulsar «Volver a Telegram». Se abre el bot con `/start off_…` y
+   el bot envía el enlace personal.
+5. Abrir el enlace y solicitar unirse al grupo.
+
+Errores comunes:
+- PDF modificado o sin firma.
+- Convocatoria, cuerpo o forma de acceso distintos a los de la web.
+- Código caducado o ya usado.
+- La persona no aparece en el listado: hablar con un admin.
+
+Para admins: el canje requiere haber ejecutado `/enlaces` antes. Sin enlace generado
+para esa persona, el canje falla y se avisa.
+
 ## Comandos
 
 | Comando | Dónde | Función |
@@ -45,6 +105,8 @@ quien deba cargarlo en la web, borrarlo cuando ya no haga falta y no versionarlo
 | `/fuente` | cualquier chat | Muestra el botón «Código fuente (GitHub)». |
 | `/estado` | privado, admins | Enlaces generados, usados y sin usar. |
 | `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
+| `/codigo` | privado, admins | Genera un código offline de un solo uso (ver «Método offline»). |
+| `/offline CÓDIGO` | privado | Canjea un código offline y devuelve el botón para abrir el verificador. Acepta el código con guion (`K7QM-2XPA`) y en minúsculas. |
 
 El menú de comandos se publica en Telegram al arrancar. El comando `/fuente` muestra
 el botón «Código fuente (GitHub)», que enlaza a
@@ -106,6 +168,14 @@ secretos y no se versiona.
 | `data-dir` | `data` | Carpeta de datos de ejecución. |
 | `database` | `<data-dir>/verificador.db` | Override de la ruta SQLite. |
 
+**`[offline-settings]`** (opcional; sin `web-url` el método offline queda desactivado)
+
+| Clave | Por defecto | Descripción |
+|---|---|---|
+| `web-url` | `""` | URL de la web offline (p. ej. la de GitHub Pages). Vacío = `/codigo` y `/offline` responden que no está disponible. |
+| `code-key` | - | Secreto compartido con la web. Mínimo 32 caracteres. Debe ser idéntico al secreto `CODE_KEY` de GitHub. |
+| `code-ttl-seconds` | `86400` | Validez de cada código, en segundos. |
+
 Ejemplo mínimo:
 
 ```toml
@@ -144,6 +214,45 @@ pepper = "cadena-secreta-larga-aleatoria"
 
 Cada enlace se crea con solicitud de unión: el bot solo aprueba la solicitud de la
 persona a la que se ató el enlace. Un enlace reenviado a otra persona no sirve.
+
+## Despliegue de la web offline
+### Qué hay que modificar
+
+| Qué | Dónde | Valor |
+|---|---|---|
+| Nombre de usuario del bot (sin @) | `web-offline/public/config.json` → `botUsername` | Obligatorio. |
+| Año / cuerpo / forma de acceso a validar | `config.json` → `year`, `body`, `access` | Por defecto 2025, «GESTIÓN DE SISTEMAS E INFORMÁTICA», `L`. Cambiar si cambia la convocatoria. |
+| Secreto compartido | Secreto de Actions `CODE_KEY` y `offline-settings.code-key` | Idénticos, ≥ 32 caracteres aleatorios. |
+| URL de la web | `offline-settings.web-url` en `config/config.toml` | La de Pages. Vacío desactiva el método. |
+| Certificados FNMT | `web-offline/public/certs/` | Solo al rotar (2029-2030). |
+| Rama que despliega | `.github/workflows/web-offline.yml` → `branches` | `master` por defecto. |
+
+Tras cualquier cambio en `web-offline/` la web se redespliega sola con un push. Tras
+cambiar `config/config.toml` hay que reiniciar el bot.
+
+La web está en `web-offline/` y se publica con GitHub Pages mediante GitHub Actions
+(un push que toque `web-offline/` la despliega).
+
+Stack: Vite + Vue 3 + Tailwind 4, en `web-offline/`. La CSP va en la meta de
+`index.html` (Pages no permite cabeceras).
+
+1. En el repositorio, crear el secreto de Actions `CODE_KEY` con el mismo valor que
+   `offline-settings.code-key`.
+2. Poner el nombre de usuario del bot en `web-offline/public/config.json`, campo
+   `botUsername` (sin `@`).
+3. Activar Pages en Settings → Pages con la fuente «GitHub Actions».
+4. Poner la URL resultante en `offline-settings.web-url` y reiniciar el bot.
+
+Desarrollo y pruebas:
+
+```sh
+cd web-offline && pnpm install && pnpm dev     # servidor de desarrollo
+cd web-offline && pnpm test                    # pruebas
+cd web-offline && CODE_KEY=… pnpm build        # build (CODE_KEY = code-key)
+```
+
+Cambiar `code-key` obliga a reconstruir y redesplegar la web. Cambiar el año, el
+cuerpo o el certificado también, y se hace en `public/config.json` o `public/certs/`.
 
 ## Instalación y ejecución local
 Requisitos: Python 3.12 y [uv](https://docs.astral.sh/uv/).

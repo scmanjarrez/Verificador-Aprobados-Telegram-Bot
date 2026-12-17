@@ -39,6 +39,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="Código fuente del bot",
     ),
     CommandSpec(
+        name="offline",
+        description="Canjea el código de un admin (sin certificado)",
+    ),
+    CommandSpec(
         name="estado",
         description="Enlaces generados y usados",
         admin=True,
@@ -46,6 +50,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         name="enlaces",
         description="Genera el TXT con los enlaces de invitación",
+        admin=True,
+    ),
+    CommandSpec(
+        name="codigo",
+        description="Genera un código de un solo uso para /offline",
         admin=True,
     ),
 )

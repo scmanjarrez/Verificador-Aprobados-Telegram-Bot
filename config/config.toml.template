@@ -40,6 +40,15 @@ path = "docs/aprobados.txt"
 # Secret pepper used to hash verification data (at least 16 characters).
 pepper = "REPLACE_WITH_PEPPER_AT_LEAST_16_CHARS"
 
+# Offline verification settings (optional section).
+[offline-settings]
+# URL de la web offline; vacío = método desactivado.
+web-url = ""
+# Secreto compartido con la web offline (= CODE_KEY); 32 caracteres como mínimo.
+code-key = "REPLACE_WITH_RANDOM_KEY_AT_LEAST_32_CHARS"
+# Validez de cada código offline, en segundos.
+code-ttl-seconds = 86400
+
 # Data file locations (optional section; these are the default values).
 [paths-settings]
 # Application data lives here: database and other runtime files.

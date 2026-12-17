@@ -14,6 +14,10 @@ _WEBHOOK_DEFAULT_PORT: int = 8080
 _WEBHOOK_PORT: int = 9000
 _HOOK_SAMPLE: str = "sample-hook-value"
 _VERIFICATION_URL: str = "https://verificador.example.com"
+_OFFLINE_URL: str = "https://offline.example.com"
+_OFFLINE_TTL_DEFAULT: int = 86400
+_CODE_KEY_32: str = "k" * 32
+_CODE_KEY_31: str = "k" * 31
 
 
 def _toml(
@@ -275,3 +279,43 @@ def test_verification_url_is_loaded(tmp_path: Path) -> None:
     settings = get_settings(_write(tmp_path, content))
 
     assert settings.verification_url == _VERIFICATION_URL
+
+
+def test_offline_web_url_defaults_to_empty(tmp_path: Path) -> None:
+    """Disable the offline method when the offline section is absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert settings.offline_web_url == ""
+
+
+def test_offline_web_url_without_code_key_is_rejected(tmp_path: Path) -> None:
+    """Reject an offline web URL when no code key is configured."""
+    content = _toml() + f'\n[offline-settings]\nweb-url = "{_OFFLINE_URL}"\n'
+
+    with pytest.raises(ValueError, match=r"code-key"):
+        _ = get_settings(_write(tmp_path, content))
+
+
+def test_offline_code_key_shorter_than_32_is_rejected(tmp_path: Path) -> None:
+    """Reject a code key with fewer than 32 characters."""
+    content = _toml() + (
+        f'\n[offline-settings]\nweb-url = "{_OFFLINE_URL}"\n'
+        f'code-key = "{_CODE_KEY_31}"\n'
+    )
+
+    with pytest.raises(ValueError, match=r"code-key"):
+        _ = get_settings(_write(tmp_path, content))
+
+
+def test_offline_settings_are_loaded(tmp_path: Path) -> None:
+    """Load the offline URL and code key, and default the code TTL."""
+    content = _toml() + (
+        f'\n[offline-settings]\nweb-url = "{_OFFLINE_URL}"\n'
+        f'code-key = "{_CODE_KEY_32}"\n'
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.offline_web_url == _OFFLINE_URL
+    assert settings.offline_code_key == _CODE_KEY_32
+    assert settings.offline_code_ttl_seconds == _OFFLINE_TTL_DEFAULT
