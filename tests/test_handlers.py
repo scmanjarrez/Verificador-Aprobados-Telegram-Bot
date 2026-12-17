@@ -14,6 +14,7 @@ from telegram import (
     Update,
     User,
 )
+from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackContext, ContextTypes
 
 from verificador_bot.config import Settings
@@ -27,11 +28,17 @@ _GROUP_ID: int = -1001234567890
 _VERIFICATION_URL: str = "https://verify.example.test"
 
 
-def _settings(verification_url: str) -> Settings:
+def _settings(
+    verification_url: str,
+    convocatoria: str = "Convocatoria 2026",
+    offline_web_url: str = "",
+) -> Settings:
     """Build settings with a known group and verification URL.
 
     Args:
         verification_url: URL of the web verifier, empty when unset.
+        convocatoria: Name of the call shown in the intro text.
+        offline_web_url: URL of the offline verifier, empty when unset.
 
     Returns:
         The application settings used by the handler tests.
@@ -40,24 +47,29 @@ def _settings(verification_url: str) -> Settings:
         bot_token=_BOT_ID,
         group_id=_GROUP_ID,
         admin_ids=(111,),
-        convocatoria="Convocatoria 2026",
+        convocatoria=convocatoria,
         pepper="p" * 16,
         roster_path=Path("docs/aprobados.txt"),
         db_path=Path("data/verificador.db"),
         log_level="INFO",
         verification_url=verification_url,
+        offline_web_url=offline_web_url,
     )
 
 
 def _context(
     store: Store,
     verification_url: str,
+    convocatoria: str = "Convocatoria 2026",
+    offline_web_url: str = "",
 ) -> ContextTypes.DEFAULT_TYPE:
     """Build a callback context holding the application state.
 
     Args:
         store: SQLite store used by the handlers under test.
         verification_url: URL of the web verifier, empty when unset.
+        convocatoria: Name of the call shown in the intro text.
+        offline_web_url: URL of the offline verifier, empty when unset.
 
     Returns:
         A callback context whose bot data holds the application state.
@@ -65,20 +77,20 @@ def _context(
     application = Application.builder().token(_BOT_ID).build()
     context = CallbackContext(application)
     context.bot_data["state"] = AppState(
-        settings=_settings(verification_url),
+        settings=_settings(verification_url, convocatoria, offline_web_url),
         store=store,
     )
     return context
 
 
-Reply = tuple[str, object]
+Reply = tuple[str, object, object]
 
 
 def _recorder(sink: list[Reply]) -> Callable[..., Awaitable[None]]:
     """Build a fake Message.reply_text that stores what it receives.
 
     Args:
-        sink: List that receives one (text, markup) pair per reply.
+        sink: List that receives one (text, markup, parse_mode) per reply.
 
     Returns:
         An async function usable as a replacement of reply_text.
@@ -89,9 +101,10 @@ def _recorder(sink: list[Reply]) -> Callable[..., Awaitable[None]]:
         text: str,
         *,
         reply_markup: object = None,
+        parse_mode: object = None,
         **_kwargs: object,
     ) -> None:
-        sink.append((text, reply_markup))
+        sink.append((text, reply_markup, parse_mode))
 
     return _reply
 
@@ -147,13 +160,49 @@ def test_start_with_url_includes_verification_link(tmp_path: Path) -> None:
         asyncio.run(on_start(update, context))
 
     assert len(replies) == 1
-    text, markup = replies[0]
+    text, markup, _parse_mode = replies[0]
     assert isinstance(text, str)
     assert "Convocatoria 2026" in text
-    assert "Pulsa el botón para verificar tu identidad." in text
-    assert _VERIFICATION_URL not in text
+    assert (
+        "👇 Pulsa el botón de abajo 👇 para verificar tu identidad con "
+        "certificado digital"
+    ) in text
+    assert (
+        f'debes antes <a href="{_VERIFICATION_URL}">verificar tu '
+        "identidad</a> mediante certificado digital, sólo a modo de "
+        "consulta comparando con la lista de aprobados."
+    ) in text
+    assert "<b>un solo uso</b>" in text
+    assert "👉" not in text
+    assert _parse_mode == ParseMode.HTML
     button = _assert_button(markup, _VERIFICATION_URL)
-    assert button.text == "Verificar mi identidad"
+    assert button.text == "➡️ Verificar mi identidad ⬅️"
+    store.close()
+
+
+def test_start_with_url_puts_button_prompt_last(tmp_path: Path) -> None:
+    """Place the button prompt after the invite and offline blocks."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(
+        store,
+        _VERIFICATION_URL,
+        offline_web_url="https://offline.example.test",
+    )
+    update = _update(Chat.PRIVATE)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(update, context))
+
+    assert len(replies) == 1
+    text, _markup, _parse_mode = replies[0]
+    assert isinstance(text, str)
+    intro_pos = text.index("debes antes")
+    invite_pos = text.index("<b>un solo uso</b>")
+    offline_pos = text.index("¿No tienes certificado digital?")
+    prompt_pos = text.index("👇 Pulsa el botón de abajo")
+    assert intro_pos < invite_pos < offline_pos < prompt_pos
+    assert "Pide a la organización" not in text
     store.close()
 
 
@@ -168,11 +217,36 @@ def test_start_without_url_asks_for_link(tmp_path: Path) -> None:
         asyncio.run(on_start(update, context))
 
     assert len(replies) == 1
-    text, markup = replies[0]
+    text, markup, _parse_mode = replies[0]
     assert isinstance(text, str)
-    assert "Pide a la organización el enlace de verificación." in text
-    assert "Verifícate aquí" not in text
+    assert (
+        "debes antes verificar tu identidad mediante certificado digital, "
+        "sólo a modo de consulta comparando con la lista de aprobados.\n\n"
+        "Pide a la organización el enlace de verificación."
+    ) in text
+    assert "<a href" not in text
+    assert "certificado digital 👇" not in text
+    assert _parse_mode == ParseMode.HTML
     assert markup is None
+    store.close()
+
+
+def test_start_escapes_convocatoria_in_html(tmp_path: Path) -> None:
+    """Escape HTML special characters in the convocatoria name."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, _VERIFICATION_URL, "A & B <2026>")
+    update = _update(Chat.PRIVATE)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(update, context))
+
+    assert len(replies) == 1
+    text, _markup, parse_mode = replies[0]
+    assert isinstance(text, str)
+    assert "grupo de A &amp; B &lt;2026&gt; debes antes" in text
+    assert "A & B <2026>" not in text
+    assert parse_mode == ParseMode.HTML
     store.close()
 
 
@@ -201,7 +275,7 @@ def test_help_replies_with_help_text(tmp_path: Path) -> None:
         asyncio.run(on_help(update, context))
 
     assert len(replies) == 1
-    text, markup = replies[0]
+    text, markup, _parse_mode = replies[0]
     assert isinstance(text, str)
     assert "Comandos disponibles" in text
     assert markup is None
@@ -219,7 +293,7 @@ def test_source_replies_with_repo_button(tmp_path: Path) -> None:
         asyncio.run(on_source(update, context))
 
     assert len(replies) == 1
-    text, markup = replies[0]
+    text, markup, _parse_mode = replies[0]
     assert text == "Código fuente del bot:"
     _ = _assert_button(markup, REPO_URL)
     store.close()

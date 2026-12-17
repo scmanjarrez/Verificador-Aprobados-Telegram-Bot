@@ -4,6 +4,7 @@
 verified in the external web, which then hands out the link.
 """
 
+import html
 import logging
 from typing import Final
 
@@ -28,12 +29,18 @@ _LOGGER: logging.Logger = logging.getLogger(__name__)
 
 _NO_URL_TEXT: Final[str] = "Pide a la organización el enlace de verificación."
 _INVITE_TEXT: Final[str] = (
-    "Tras verificarte recibirás un enlace personal de invitación "
-    "de un solo uso."
+    "Tras verificarte recibirás un enlace personal de invitación de "
+    "<b>un solo uso</b>."
 )
 _OFFLINE_TEXT: Final[str] = (
     "¿No tienes certificado digital? Contacta con un admin para validar "
-    "tu justificante de inscripción sin certificado (/offline)."
+    "tu justificante de inscripción (790) sin certificado mediante el "
+    "método offline (mediante verificación del pdf en tu propio "
+    "navegador, sin enviar el documento a ningún lado)."
+)
+_BUTTON_PROMPT_TEXT: Final[str] = (
+    "👇 Pulsa el botón de abajo 👇 para verificar tu identidad con "
+    "certificado digital"
 )
 REPO_URL: Final[str] = (
     "https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot"
@@ -61,7 +68,7 @@ def _verification_keyboard(url: str) -> InlineKeyboardMarkup:
         A keyboard with a single button pointing to url.
     """
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("Verificar mi identidad", url=url)]],
+        [[InlineKeyboardButton("➡️ Verificar mi identidad ⬅️", url=url)]],
     )
 
 
@@ -90,23 +97,31 @@ async def on_start(
         await handle_offline_start(update, context, payload)
         return
     settings = get_state(context).settings
-    intro = (
-        f"Para acceder al grupo de {settings.convocatoria} debes "
-        "verificar tu identidad en la web."
-    )
-    lines = [intro]
+    convocatoria = html.escape(settings.convocatoria)
     markup: InlineKeyboardMarkup | None = None
     if settings.verification_url:
-        lines.append("Pulsa el botón para verificar tu identidad.")
-        markup = _verification_keyboard(settings.verification_url)
+        url = html.escape(settings.verification_url, quote=True)
+        link = f'<a href="{url}">verificar tu identidad</a>'
     else:
+        link = "verificar tu identidad"
+    intro = (
+        f"Para acceder al grupo de {convocatoria} debes antes {link} "
+        "mediante certificado digital, sólo a modo de consulta "
+        "comparando con la lista de aprobados."
+    )
+    lines = [intro]
+    if not settings.verification_url:
         lines.append(_NO_URL_TEXT)
     lines.append(_INVITE_TEXT)
     if settings.offline_web_url:
         lines.append(_OFFLINE_TEXT)
+    if settings.verification_url:
+        lines.append(_BUTTON_PROMPT_TEXT)
+        markup = _verification_keyboard(settings.verification_url)
     _ = await message.reply_text(
         "\n\n".join(lines),
         reply_markup=markup,
+        parse_mode=ParseMode.HTML,
     )
 
 
