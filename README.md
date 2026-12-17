@@ -10,9 +10,12 @@ la hace la web, que es responsabilidad de otra persona.
    el servidor.
 2. Un admin envía `/enlaces` en el chat de admins. El bot crea **un enlace de
    invitación por persona** (solicitud de unión) y genera `aprobados-enlaces.txt`
-   con formato `NOMBRE;CIFRAS;URL`, que envía al chat de admins.
-3. El admin de la web carga el TXT. El usuario valida su identidad en la web y
-   recibe su enlace personal.
+   con formato `NOMBRE;CIFRAS;URL`, guardado en la carpeta de datos del servidor
+   (junto a la base SQLite, permisos 0600). El chat de admins solo recibe un aviso
+   con el recuento; el TXT no se envía por Telegram.
+3. El admin recoge el TXT del servidor y se lo pasa por privado a la persona de la
+   web, que lo carga. El usuario valida su identidad en la web y recibe su enlace
+   personal.
 4. El usuario abre su enlace y envía la solicitud de unión al grupo. El bot:
    - **aprueba** si el enlace no se ha usado antes; ata el enlace al `user_id` y
      lo revoca;
@@ -30,8 +33,8 @@ GARCIA LOPEZ, JUAN;1234;https://t.me/+AbCdEf123
 ```
 
 **El TXT es sensible.** Contiene el nombre y las cifras del listado (público, pero
-ligado a un enlace de acceso). Compartirlo solo con quien deba cargarlo en la web,
-y borrarlo cuando ya no haga falta.
+ligado a un enlace de acceso) y está en disco en el servidor. Compartirlo solo con
+quien deba cargarlo en la web, borrarlo cuando ya no haga falta y no versionarlo.
 
 ## Comandos
 
@@ -40,7 +43,7 @@ y borrarlo cuando ya no haga falta.
 | `/start` | privado | Muestra el texto de bienvenida, el enlace de `verification-url` si está configurado y el botón «Código fuente (GitHub)». |
 | `/ayuda` | cualquier chat | Lista los comandos disponibles y añade el botón «Código fuente (GitHub)». |
 | `/estado` | chat de admins | Enlaces generados, usados y sin usar. |
-| `/enlaces` | chat de admins | Genera los enlaces que falten y envía el TXT. |
+| `/enlaces` | chat de admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
 
 El menú de comandos se publica en Telegram al arrancar. El botón «Código fuente
 (GitHub)» enlaza a https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot.
@@ -54,6 +57,8 @@ con volver a enviar `/enlaces`. El progreso se informa cada 50 enlaces.
   del enlace), `user_id` cuando el enlace se usa y la URL del enlace. Sin `pepper`
   el HMAC no es reversible.
 - El nombre no se guarda en la base de datos; solo se lee para generar el TXT.
+- El TXT de enlaces (`aprobados-enlaces.txt`) se guarda en disco, en la carpeta de
+  datos, con permisos 0600. No se envía por Telegram. Borrarlo cuando ya no haga falta.
 - No se registran en logs los enlaces ni los datos de las personas.
 
 ## Configuración
@@ -82,7 +87,7 @@ secretos y no se versiona.
 |---|---|
 | `token` | Token del bot (@BotFather). |
 | `admin-ids` | Lista de IDs de usuario admin. |
-| `admin-chat-id` | ID del chat de admins (avisos y TXT). |
+| `admin-chat-id` | ID del chat de admins (avisos y recuento de `/enlaces`). |
 | `group-id` | ID del grupo cerrado de aprobados. |
 
 **`[roster-settings]`**
@@ -125,13 +130,12 @@ pepper = "cadena-secreta-larga-aleatoria"
    `admin-chat-id`. Poner los IDs de los admins en `admin-ids`.
 3. El bot del `token` debe ser **miembro del chat de admins** y **administrador
    del grupo**. Si no, el log muestra `could not register bot commands: Chat not
-   found` y no llegan avisos ni el TXT. Comprobar que el token es el correcto: un
+   found` y no llegan avisos. Comprobar que el token es el correcto: un
    bot distinto en desarrollo y en producción es la causa típica.
 
 > **Aviso:** en producción no usar el mismo chat para `admin-chat-id` y
-> `group-id`. El TXT (nombres y cifras de todo el listado) y los avisos de enlace
-> reutilizado se publicarían en el grupo al que entra la gente. Que coincidan solo
-> en pruebas.
+> `group-id`. Los avisos de enlace reutilizado se publicarían en el grupo al que
+> entra la gente. Que coincidan solo en pruebas.
 
 **Grupo cerrado de aprobados**
 1. Crear un grupo nuevo, **sin enlace público**: no asignar nombre de usuario

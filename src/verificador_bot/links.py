@@ -1,18 +1,21 @@
 """Generate one private invite link per roster entry and export them.
 
 The '/enlaces' command runs in the background, creates a join-request
-invite link for every roster entry and sends the admin chat a TXT file
-with the lines 'NOMBRE;CIFRAS;URL'. Links already stored are reused, so
+invite link for every roster entry and writes the lines
+'NOMBRE;CIFRAS;URL' to a private TXT file next to the database. The admin
+chat only receives the counts. Links already stored are reused, so
 running the command again only creates the missing ones.
 """
 
 import asyncio
-import io
 import logging
+import os
 import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
 
 from telegram import Bot, Update
 from telegram.error import RetryAfter, TelegramError
@@ -43,8 +46,8 @@ _RUNNING_KEY: str = "links_running"
 _TASK_KEY: str = "links_task"
 """Bot data key holding the reference of the running generation task."""
 
-_DOCUMENT_NAME: str = "aprobados-enlaces.txt"
-"""File name of the TXT document sent to the admin chat."""
+OUTPUT_NAME: str = "aprobados-enlaces.txt"
+"""File name of the TXT export stored next to the database."""
 
 _SEPARATOR: str = ";"
 """Field separator of the exported TXT document."""
@@ -85,6 +88,30 @@ def format_txt(rows: Sequence[LinkRow]) -> str:
         f"{_SEPARATOR}{row.url}\n"
         for row in rows
     )
+
+
+def write_links_file(path: Path, rows: Sequence[LinkRow]) -> None:
+    """Write the rows to a private TXT file, replacing any previous one.
+
+    The text goes to a temporary file in the same folder, created with
+    owner-only permissions, which then replaces the target atomically.
+
+    Args:
+        path: Destination file of the export.
+        rows: The links to export, in the order they must appear.
+
+    Raises:
+        OSError: If the file cannot be written or replaced.
+    """
+    tmp_path = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
+    try:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            _ = handle.write(format_txt(rows))
+        _ = tmp_path.replace(path)
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _seconds(retry_after: int | timedelta) -> float:
@@ -239,18 +266,21 @@ def _progress_reporter(
 
 
 async def run_generation(bot: Bot, settings: Settings, store: Store) -> None:
-    """Generate the links and send the TXT document to the admin chat.
+    """Generate the links and store the TXT export on the server.
 
-    Errors are logged without the roster content and reported to the
-    admin chat with a short message.
+    The export is written next to the database. The admin chat receives
+    only the counts, never names or links. Errors are logged without the
+    roster content and reported to the admin chat with a short message.
 
     Args:
         bot: Bot used to call the Telegram API.
-        settings: Application settings with the admin chat and roster path.
+        settings: Application settings with the admin chat, roster and
+            database paths.
         store: Storage where the invite links are kept.
     """
     try:
         entries = read_entries(settings.roster_path)
+        before = store.count_invites()
         rows = await generate_links(
             bot,
             settings,
@@ -258,11 +288,15 @@ async def run_generation(bot: Bot, settings: Settings, store: Store) -> None:
             entries,
             on_progress=_progress_reporter(bot, settings.admin_chat_id),
         )
-        _ = await bot.send_document(
+        write_links_file(settings.db_path.parent / OUTPUT_NAME, rows)
+        created = store.count_invites() - before
+        _ = await bot.send_message(
             chat_id=settings.admin_chat_id,
-            document=io.BytesIO(format_txt(rows).encode("utf-8")),
-            filename=_DOCUMENT_NAME,
-            caption=f"Enlaces generados: {len(rows)}",
+            text=(
+                f"Enlaces generados: {len(rows)} ({created} nuevos). "
+                f"Guardados en el servidor: {OUTPUT_NAME} "
+                "(carpeta de datos)."
+            ),
         )
     except (OSError, ValueError, sqlite3.Error, TelegramError) as err:
         _LOGGER.exception("Link generation failed: %s", type(err).__name__)

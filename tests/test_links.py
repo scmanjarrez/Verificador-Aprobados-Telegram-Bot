@@ -8,17 +8,20 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from telegram import Bot, Chat, Message, Update, User
 from telegram.error import RetryAfter
 from telegram.ext import Application, CallbackContext, ContextTypes
 
 from verificador_bot.config import Settings
 from verificador_bot.links import (
+    OUTPUT_NAME,
     LinkRow,
     format_txt,
     generate_links,
     on_enlaces,
     run_generation,
+    write_links_file,
 )
 from verificador_bot.normalize import canonical_key, token
 from verificador_bot.roster import RosterEntry
@@ -34,13 +37,18 @@ _OTHER_USER_ID: int = 333
 _URL: str = "https://t.me/+sample"
 _PAIR_COUNT: int = 2
 _PROGRESS_ENTRIES: int = 120
+_OWNER_ONLY: int = 0o600
 
 
-def _settings(roster_path: Path) -> Settings:
+def _settings(
+    roster_path: Path,
+    db_path: Path = Path("data/verificador.db"),
+) -> Settings:
     """Build settings with a known group, admin chat and roster path.
 
     Args:
         roster_path: Path of the roster file used by the generation.
+        db_path: Path of the database, whose folder holds the export.
 
     Returns:
         The application settings used by the link tests.
@@ -53,7 +61,7 @@ def _settings(roster_path: Path) -> Settings:
         convocatoria="Convocatoria 2026",
         pepper=_PEPPER,
         roster_path=roster_path,
-        db_path=Path("data/verificador.db"),
+        db_path=db_path,
         log_level="INFO",
     )
 
@@ -109,6 +117,78 @@ def test_format_txt_writes_three_fields_per_line() -> None:
 def test_format_txt_empty_rows_gives_empty_text() -> None:
     """Check that no rows produce an empty document."""
     assert format_txt([]) == ""
+
+
+def test_write_links_file_writes_utf8_content(tmp_path: Path) -> None:
+    """Check that the export is written as UTF-8 text.
+
+    Args:
+        tmp_path: Temporary directory provided by pytest.
+    """
+    path = tmp_path / OUTPUT_NAME
+    rows = [LinkRow(name="Ana Pérez", digits="1234", url=_URL)]
+
+    write_links_file(path, rows)
+
+    assert path.read_bytes() == f"Ana Pérez;1234;{_URL}\n".encode()
+
+
+def test_write_links_file_uses_owner_only_permissions(tmp_path: Path) -> None:
+    """Check that the export is readable and writable by the owner only.
+
+    Args:
+        tmp_path: Temporary directory provided by pytest.
+    """
+    path = tmp_path / OUTPUT_NAME
+
+    write_links_file(path, [LinkRow(name="ANA", digits="1234", url=_URL)])
+
+    assert path.stat().st_mode & 0o777 == _OWNER_ONLY
+
+
+def test_write_links_file_overwrites_previous_export(tmp_path: Path) -> None:
+    """Check that a new export replaces the content of the previous one.
+
+    Args:
+        tmp_path: Temporary directory provided by pytest.
+    """
+    path = tmp_path / OUTPUT_NAME
+    write_links_file(path, [LinkRow(name="ANA", digits="1234", url=_URL)])
+
+    write_links_file(path, [LinkRow(name="LUIS", digits="5678", url=_URL)])
+
+    assert path.read_text(encoding="utf-8") == f"LUIS;5678;{_URL}\n"
+
+
+def test_write_links_file_leaves_no_temporary_files(tmp_path: Path) -> None:
+    """Check that only the export remains in the folder after writing.
+
+    Args:
+        tmp_path: Temporary directory provided by pytest.
+    """
+    path = tmp_path / OUTPUT_NAME
+
+    write_links_file(path, [LinkRow(name="ANA", digits="1234", url=_URL)])
+
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_write_links_file_raises_when_folder_is_missing(
+    tmp_path: Path,
+) -> None:
+    """Check that a write into a missing folder raises an error.
+
+    Args:
+        tmp_path: Temporary directory provided by pytest.
+    """
+    path = tmp_path / "missing" / OUTPUT_NAME
+
+    rows = [LinkRow(name="ANA", digits="1234", url=_URL)]
+
+    with pytest.raises(FileNotFoundError):
+        write_links_file(path, rows)
+
+    assert not path.exists()
 
 
 def test_generate_links_creates_one_link_per_entry() -> None:
@@ -259,14 +339,17 @@ def test_generate_links_reports_progress_every_fifty() -> None:
     assert progress == [(50, _PROGRESS_ENTRIES), (100, _PROGRESS_ENTRIES)]
 
 
-def test_run_generation_sends_txt_to_admin_chat(tmp_path: Path) -> None:
-    """Check that the generated TXT is sent to the admin chat.
+def test_run_generation_stores_txt_and_notifies_counts(
+    tmp_path: Path,
+) -> None:
+    """Check that the TXT is stored on the server and only counts are sent.
 
     Args:
         tmp_path: Temporary directory provided by pytest.
     """
     roster = tmp_path / "aprobados.txt"
     roster.write_text("ANA PEREZ|1234\n", encoding="utf-8")
+    settings = _settings(roster, tmp_path / "verificador.db")
     store = Store(":memory:")
     with (
         patch.object(
@@ -280,15 +363,27 @@ def test_run_generation_sends_txt_to_admin_chat(tmp_path: Path) -> None:
             "send_document",
             new_callable=AsyncMock,
         ) as send_document,
+        patch.object(
+            Bot,
+            "send_message",
+            new_callable=AsyncMock,
+        ) as send_message,
     ):
-        asyncio.run(run_generation(Bot(_BOT_ID), _settings(roster), store))
+        asyncio.run(run_generation(Bot(_BOT_ID), settings, store))
 
-    send_document.assert_awaited_once()
-    kwargs = send_document.await_args_list[0].kwargs
+    send_document.assert_not_awaited()
+    exported = tmp_path / OUTPUT_NAME
+    assert exported.read_bytes() == f"ANA PEREZ;1234;{_URL}\n".encode()
+    assert exported.stat().st_mode & 0o777 == _OWNER_ONLY
+    send_message.assert_awaited_once()
+    kwargs = send_message.await_args_list[0].kwargs
     assert kwargs["chat_id"] == _ADMIN_CHAT_ID
-    assert kwargs["filename"] == "aprobados-enlaces.txt"
-    document = kwargs["document"]
-    assert document.getvalue() == f"ANA PEREZ;1234;{_URL}\n".encode()
+    assert kwargs["text"] == (
+        "Enlaces generados: 1 (1 nuevos). "
+        f"Guardados en el servidor: {OUTPUT_NAME} (carpeta de datos)."
+    )
+    assert _URL not in str(kwargs["text"])
+    assert "ANA" not in str(kwargs["text"])
 
 
 def test_run_generation_reports_error_without_roster_content(
