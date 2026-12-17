@@ -12,6 +12,7 @@ import html
 import logging
 import re
 import secrets
+from contextlib import suppress
 from pathlib import Path
 
 from telegram import (
@@ -22,6 +23,7 @@ from telegram import (
     User,
 )
 from telegram.constants import ChatType, ParseMode
+from telegram.error import TelegramError
 from telegram.ext import (
     BaseHandler,
     CommandHandler,
@@ -46,6 +48,7 @@ START_PREFIX: str = "off_"
 _PAYLOAD_PATTERN: re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]{44}")
 _HASH_LENGTH: int = 22
 _GENERIC_ERROR: str = "Código no válido o caducado."
+_NETWORK_ERROR_TEXT: str = "Error de red, vuelve a pulsar el botón de la web."
 _UNAVAILABLE_TEXT: str = "Método offline no disponible."
 _NOT_ON_ROSTER_TEXT: str = "No apareces en el listado."
 _SECONDS_PER_HOUR: int = 3600
@@ -204,6 +207,22 @@ def _format_code(code: str) -> str:
     return f"{code[:4]}-{code[4:]}"
 
 
+def _log_rejected(flow: str, user_id: int, reason: str) -> None:
+    """Log why an offline request was refused, without personal data.
+
+    Args:
+        flow: Offline flow that refused the request, 'start' or 'redeem'.
+        user_id: Telegram identifier of the user who sent the request.
+        reason: Short snake_case reason of the refusal.
+    """
+    _LOGGER.info(
+        "offline %s rejected user_id=%s reason=%s",
+        flow,
+        user_id,
+        reason,
+    )
+
+
 async def on_codigo(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -231,6 +250,7 @@ async def on_codigo(
         return
     code = generate_code()
     state.store.add_code(code, user.id)
+    _LOGGER.info("offline code issued admin_id=%s", user.id)
     hours = settings.offline_code_ttl_seconds // _SECONDS_PER_HOUR
     _ = await message.reply_text(
         f"<code>{_format_code(code)}</code>\nCaduca en {hours} h.",
@@ -261,10 +281,12 @@ async def on_offline(
     state = get_state(context)
     settings = state.settings
     if not settings.offline_web_url:
+        _log_rejected("redeem", user.id, "disabled")
         _ = await message.reply_text(_UNAVAILABLE_TEXT)
         return
     code = normalize_code(" ".join(context.args or []))
     if code is None:
+        _log_rejected("redeem", user.id, "bad_code_format")
         _ = await message.reply_text(_GENERIC_ERROR)
         return
     result = state.store.bind_code(
@@ -279,6 +301,7 @@ async def on_offline(
             reply_markup=_verifier_keyboard(url),
         )
         return
+    _log_rejected("redeem", user.id, result.value)
     if result == BindResult.OTHER_USER:
         await notify_admins(
             context.bot,
@@ -316,14 +339,17 @@ def _verified_code(
         The active code whose MAC matches the payload, or None.
     """
     if _PAYLOAD_PATTERN.fullmatch(payload) is None:
+        _log_rejected("start", user_id, "invalid_payload")
         return None
     code = store.active_code(user_id, settings.offline_code_ttl_seconds)
     if code is None:
+        _log_rejected("start", user_id, "no_active_code")
         return None
     h = payload[:_HASH_LENGTH]
     mac = payload[_HASH_LENGTH:]
     expected = offline_mac(settings.offline_code_key, code, h)
     if not hmac.compare_digest(mac, expected):
+        _log_rejected("start", user_id, "bad_mac")
         return None
     return code
 
@@ -353,6 +379,7 @@ async def _resolve_invite(
     settings = state.settings
     shown = _format_code(code)
     if len(keys) > 1:
+        _log_rejected("start", user.id, "multiple_matches")
         await notify_admins(
             context.bot,
             settings,
@@ -363,6 +390,7 @@ async def _resolve_invite(
         return None
     invite = state.store.get_invite(token(settings.pepper, keys[0]))
     if invite is None:
+        _log_rejected("start", user.id, "no_invite")
         await notify_admins(
             context.bot,
             settings,
@@ -372,6 +400,7 @@ async def _resolve_invite(
         )
         return None
     if invite.user_id is not None and invite.user_id != user.id:
+        _log_rejected("start", user.id, "invite_other_user")
         await notify_admins(
             context.bot,
             settings,
@@ -392,8 +421,10 @@ async def handle_offline_start(
 
     The payload is the hash and the MAC built by the offline web, without
     the start prefix. The active code bound to the user must verify the
-    MAC and match exactly one roster entry with an invite link. A link
-    bound to another user is refused and the code is kept unused.
+    MAC and match exactly one roster entry with an invite link. The code
+    is consumed only after the link was delivered; a failed delivery keeps
+    it active. A link bound to another user is refused and the code is
+    kept unused.
 
     Args:
         update: Incoming /start update carrying the payload.
@@ -404,6 +435,7 @@ async def handle_offline_start(
     user = update.effective_user
     if message is None or user is None:
         return
+    _LOGGER.info("offline start received user_id=%s", user.id)
     state = get_state(context)
     settings = state.settings
     code = _verified_code(state.store, settings, user.id, payload)
@@ -412,18 +444,25 @@ async def handle_offline_start(
         return
     keys = find_roster_keys(settings.roster_path, payload[:_HASH_LENGTH])
     if not keys:
+        _log_rejected("start", user.id, "not_on_roster")
         _ = await message.reply_text(_NOT_ON_ROSTER_TEXT)
         return
     invite = await _resolve_invite(context, code, keys, user)
     if invite is None:
         await _fail(message)
         return
+    try:
+        _ = await message.reply_text(
+            "Verificación completada. Únete al grupo con tu enlace personal.",
+            reply_markup=_join_keyboard(invite.url),
+        )
+    except TelegramError:
+        _LOGGER.warning("offline link delivery failed user_id=%s", user.id)
+        with suppress(TelegramError):
+            _ = await message.reply_text(_NETWORK_ERROR_TEXT)
+        return
     state.store.mark_code_used(code, invite.token)
     _LOGGER.info("offline code redeemed user_id=%s", user.id)
-    _ = await message.reply_text(
-        "Verificación completada. Únete al grupo con tu enlace personal.",
-        reply_markup=_join_keyboard(invite.url),
-    )
     await notify_admins(
         context.bot,
         settings,

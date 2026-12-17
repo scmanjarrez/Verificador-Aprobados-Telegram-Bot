@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from telegram import Chat, Message, Update, User
+from telegram.error import NetworkError
 from telegram.ext import Application, CallbackContext, ContextTypes
 
 from verificador_bot.config import Settings
@@ -41,6 +44,7 @@ _PERSON_KEY: str = "GARCIA JUAN LOPEZ|1234"
 _OTHER_NAME: str = "ANA MARTÍNEZ"
 _OTHER_DIGITS: str = "5678"
 _OTHER_LINE: str = f"{_OTHER_NAME}|{_OTHER_DIGITS}"
+_REPLY_ATTEMPTS: int = 2
 
 
 def _vectors() -> list[dict[str, str]]:
@@ -380,4 +384,78 @@ async def _test_redeem_invite_bound_to_other_user(tmp_path: Path) -> None:
     _reply_text(update).assert_awaited_once()
     notify.assert_awaited_once()
     assert store.active_code(_USER_ID, 86400) == code
+    store.close()
+
+
+def test_redeem_keeps_code_when_delivery_fails(tmp_path: Path) -> None:
+    """Run the redemption scenario in an event loop."""
+    asyncio.run(_test_redeem_keeps_code_when_delivery_fails(tmp_path))
+
+
+async def _test_redeem_keeps_code_when_delivery_fails(tmp_path: Path) -> None:
+    """Check that a failed link delivery leaves the code active."""
+    roster = _roster(tmp_path / "roster.txt", [_PERSON_LINE])
+    settings = _settings(roster)
+    store = Store(":memory:")
+    code = "ABCD2345"
+    store.add_code(code, _ADMIN_ID)
+    _ = store.bind_code(code, _USER_ID, 86400)
+    tok = token(_PEPPER, _PERSON_KEY)
+    store.add_invite(tok, _INVITE_URL)
+    update = _update(_USER_ID)
+    _reply_text(update).side_effect = [NetworkError("boom"), None]
+    context = _context(store, settings)
+    payload = _payload(_PERSON_NAME, _PERSON_DIGITS, code)
+
+    with patch(
+        "verificador_bot.offline.notify_admins",
+        new_callable=AsyncMock,
+    ) as notify:
+        await handle_offline_start(update, context, payload)
+
+    assert _reply_text(update).await_count == _REPLY_ATTEMPTS
+    notify.assert_not_awaited()
+    assert store.active_code(_USER_ID, 86400) == code
+    invite = store.get_invite(tok)
+    assert invite is not None
+    assert invite.user_id is None
+    store.close()
+
+
+def test_rejection_logs_reason_without_personal_data(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Run the redemption scenario in an event loop."""
+    asyncio.run(
+        _test_rejection_logs_reason_without_personal_data(tmp_path, caplog),
+    )
+
+
+async def _test_rejection_logs_reason_without_personal_data(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Check that a rejection logs its reason and no personal data."""
+    roster = _roster(tmp_path / "roster.txt", [_PERSON_LINE])
+    settings = _settings(roster)
+    store = Store(":memory:")
+    code = "ABCD2345"
+    store.add_code(code, _ADMIN_ID)
+    _ = store.bind_code(code, _USER_ID, 86400)
+    store.add_invite(token(_PEPPER, _PERSON_KEY), _INVITE_URL)
+    update = _update(_USER_ID, _PERSON_NAME)
+    context = _context(store, settings)
+    payload = _payload(_PERSON_NAME, _PERSON_DIGITS, "WXYZ2345")
+    caplog.set_level(logging.INFO, logger="verificador_bot.offline")
+
+    await handle_offline_start(update, context, payload)
+
+    assert (
+        f"offline start rejected user_id={_USER_ID} reason=bad_mac"
+        in caplog.text
+    )
+    assert _PERSON_NAME not in caplog.text
+    assert code not in caplog.text
+    assert payload not in caplog.text
     store.close()
