@@ -19,6 +19,10 @@ la hace la web, que es responsabilidad de otra persona.
    - **declina** si el enlace ya está ligado a otra cuenta, y avisa en el chat
      de admins.
 
+El listado no se valida al arrancar: el bot lo lee y lo valida solo al ejecutar
+`/enlaces`. Si una línea es inválida, el error aparece entonces, sin revelar su
+contenido.
+
 ### Formato del TXT
 Una línea por persona: `NOMBRE;CIFRAS;URL`. Ejemplo:
 ```
@@ -33,12 +37,13 @@ y borrarlo cuando ya no haga falta.
 
 | Comando | Dónde | Función |
 |---|---|---|
-| `/start` | privado | Muestra el texto de bienvenida y el enlace de `verification-url`, si está configurado. |
-| `/ayuda` | cualquier chat | Lista los comandos disponibles. |
+| `/start` | privado | Muestra el texto de bienvenida, el enlace de `verification-url` si está configurado y el botón «Código fuente (GitHub)». |
+| `/ayuda` | cualquier chat | Lista los comandos disponibles y añade el botón «Código fuente (GitHub)». |
 | `/estado` | chat de admins | Enlaces generados, usados y sin usar. |
 | `/enlaces` | chat de admins | Genera los enlaces que falten y envía el TXT. |
 
-El menú de comandos se publica en Telegram al arrancar.
+El menú de comandos se publica en Telegram al arrancar. El botón «Código fuente
+(GitHub)» enlaza a https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot.
 
 Generar enlaces es lento: Telegram limita su creación. La generación es
 reanudable: los enlaces ya creados se reutilizan, así que si se interrumpe basta
@@ -118,6 +123,15 @@ pepper = "cadena-secreta-larga-aleatoria"
 1. Crear el bot con @BotFather y poner su token en `token`.
 2. Crear un chat de admins aparte, añadir el bot y usar su ID en
    `admin-chat-id`. Poner los IDs de los admins en `admin-ids`.
+3. El bot del `token` debe ser **miembro del chat de admins** y **administrador
+   del grupo**. Si no, el log muestra `could not register bot commands: Chat not
+   found` y no llegan avisos ni el TXT. Comprobar que el token es el correcto: un
+   bot distinto en desarrollo y en producción es la causa típica.
+
+> **Aviso:** en producción no usar el mismo chat para `admin-chat-id` y
+> `group-id`. El TXT (nombres y cifras de todo el listado) y los avisos de enlace
+> reutilizado se publicarían en el grupo al que entra la gente. Que coincidan solo
+> en pruebas.
 
 **Grupo cerrado de aprobados**
 1. Crear un grupo nuevo, **sin enlace público**: no asignar nombre de usuario
@@ -150,6 +164,11 @@ docker compose -f docker/docker-compose.yaml up -d
 docker compose -f docker/docker-compose.yaml logs -f
 docker compose -f docker/docker-compose.yaml down
 ```
+
+Tras actualizar el código en el VPS, reconstruir la imagen con
+`docker compose -f docker/docker-compose.yaml up -d --build --remove-orphans`.
+Si no, se sigue ejecutando una imagen vieja que puede pedir claves de configuración
+ya eliminadas.
 
 Volúmenes desde el host:
 - `../config` → `/app/config` (solo lectura): `config.toml`.
