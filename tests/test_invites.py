@@ -23,13 +23,12 @@ from verificador_bot.store import Store
 _BOT_ID: str = "123:abc-sample"
 _USER_ID: int = 424242
 _GROUP_ID: int = -1001234567890
-_ADMIN_CHAT_ID: int = -1009999999999
 _OTHER_CHAT_ID: int = -1005555555555
 _INVITE_URL: str = "https://t.me/+sample"
 
 
 def _settings() -> Settings:
-    """Build settings with a known group and admin chat.
+    """Build settings with a known group and admin user.
 
     Returns:
         The application settings used by the invite tests.
@@ -37,7 +36,6 @@ def _settings() -> Settings:
     return Settings(
         bot_token=_BOT_ID,
         group_id=_GROUP_ID,
-        admin_chat_id=_ADMIN_CHAT_ID,
         admin_ids=(111,),
         convocatoria="Convocatoria 2026",
         pepper="p" * 16,
@@ -156,7 +154,7 @@ def _assert_kwargs(mock: AsyncMock, expected: dict[str, object]) -> None:
 def _run(
     update: Update,
     store: MagicMock,
-) -> tuple[AsyncMock, AsyncMock, AsyncMock, AsyncMock, AsyncMock]:
+) -> tuple[AsyncMock, AsyncMock, AsyncMock, AsyncMock]:
     """Run the join request handler with every Telegram call mocked.
 
     Args:
@@ -164,7 +162,7 @@ def _run(
         store: Fake store answering the invite queries.
 
     Returns:
-        The approve, revoke, decline, send and state mocks in that order.
+        The approve, revoke, decline and admin notification mocks in order.
     """
     context = _context()
     with (
@@ -187,21 +185,20 @@ def _run(
             "decline_chat_join_request",
             new_callable=AsyncMock,
         ) as decline,
-        patch.object(
-            Bot,
-            "send_message",
+        patch(
+            "verificador_bot.invites.notify_admins",
             new_callable=AsyncMock,
-        ) as send,
+        ) as notify,
     ):
         asyncio.run(on_join_request(update, context))
-    return approve, revoke, decline, send, AsyncMock()
+    return approve, revoke, decline, notify
 
 
 def test_first_use_is_approved_and_revoked() -> None:
     """Approve the request and revoke the link on first use."""
     store = _store(known=True, bound=True)
     update = _join_update(chat_id=_GROUP_ID, user_id=_USER_ID, with_link=True)
-    approve, revoke, decline, send, _ = _run(update, store)
+    approve, revoke, decline, send = _run(update, store)
 
     store.bind_invite.assert_called_once_with(_INVITE_URL, _USER_ID)
     approve.assert_awaited_once()
@@ -222,7 +219,7 @@ def test_unknown_invite_link_is_declined() -> None:
     """Decline the request when the link is not one of the generated ones."""
     store = _store(known=False, bound=True)
     update = _join_update(chat_id=_GROUP_ID, user_id=_USER_ID, with_link=True)
-    approve, revoke, decline, send, _ = _run(update, store)
+    approve, revoke, decline, send = _run(update, store)
 
     store.bind_invite.assert_not_called()
     decline.assert_awaited_once()
@@ -236,7 +233,7 @@ def test_join_without_invite_link_is_declined() -> None:
     """Decline the request when it does not come through an invite link."""
     store = _store(known=True, bound=True)
     update = _join_update(chat_id=_GROUP_ID, user_id=_USER_ID, with_link=False)
-    approve, revoke, decline, send, _ = _run(update, store)
+    approve, revoke, decline, send = _run(update, store)
 
     decline.assert_awaited_once()
     _assert_kwargs(decline, {"chat_id": _GROUP_ID, "user_id": _USER_ID})
@@ -246,19 +243,21 @@ def test_join_without_invite_link_is_declined() -> None:
 
 
 def test_used_link_by_other_user_is_declined_and_alerted() -> None:
-    """Decline a second user of a bound link and warn the admin chat."""
+    """Decline a second user of a bound link and warn the admins."""
     store = _store(known=True, bound=False)
     update = _join_update(chat_id=_GROUP_ID, user_id=_USER_ID, with_link=True)
-    approve, revoke, decline, send, _ = _run(update, store)
+    approve, revoke, decline, send = _run(update, store)
 
     decline.assert_awaited_once()
     _assert_kwargs(decline, {"chat_id": _GROUP_ID, "user_id": _USER_ID})
     approve.assert_not_awaited()
     revoke.assert_not_awaited()
     send.assert_awaited_once()
-    assert _kwargs(send)["parse_mode"] == "HTML"
-    assert _kwargs(send)["chat_id"] == _ADMIN_CHAT_ID
-    text = _kwargs(send)["text"]
+    args = send.await_args
+    assert args is not None
+    assert args.args[1].admin_ids == (111,)
+    assert args.kwargs["html"] is True
+    text = args.args[2]
     assert isinstance(text, str)
     assert f"tg://user?id={_USER_ID}" in text
 
@@ -267,7 +266,7 @@ def test_same_user_retrying_bound_link_is_approved() -> None:
     """Approve again when the bound link is retried by the same user."""
     store = _store(known=True, bound=True)
     update = _join_update(chat_id=_GROUP_ID, user_id=_USER_ID, with_link=True)
-    approve, revoke, decline, send, _ = _run(update, store)
+    approve, revoke, decline, send = _run(update, store)
 
     approve.assert_awaited_once()
     _assert_kwargs(approve, {"chat_id": _GROUP_ID, "user_id": _USER_ID})
@@ -284,7 +283,7 @@ def test_join_for_other_chat_is_ignored() -> None:
         user_id=_USER_ID,
         with_link=True,
     )
-    approve, revoke, decline, send, _ = _run(update, store)
+    approve, revoke, decline, send = _run(update, store)
 
     store.bind_invite.assert_not_called()
     approve.assert_not_awaited()

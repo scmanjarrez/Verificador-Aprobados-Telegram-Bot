@@ -39,7 +39,6 @@ def _settings(verification_url: str) -> Settings:
     return Settings(
         bot_token=_BOT_ID,
         group_id=_GROUP_ID,
-        admin_chat_id=-1009999999999,
         admin_ids=(111,),
         convocatoria="Convocatoria 2026",
         pepper="p" * 16,
@@ -222,5 +221,5 @@ def test_source_replies_with_repo_button(tmp_path: Path) -> None:
     assert len(replies) == 1
     text, markup = replies[0]
     assert text == "Código fuente del bot:"
-    _assert_button(markup, REPO_URL)
+    _ = _assert_button(markup, REPO_URL)
     store.close()

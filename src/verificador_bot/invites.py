@@ -10,7 +10,6 @@ import html
 import logging
 
 from telegram import Bot, Update, User
-from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
     BaseHandler,
@@ -18,6 +17,8 @@ from telegram.ext import (
     ContextTypes,
 )
 
+from verificador_bot.admin import notify_admins
+from verificador_bot.config import Settings
 from verificador_bot.state import get_state
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -42,26 +43,19 @@ async def _decline(bot: Bot, chat_id: int, user_id: int) -> None:
     _LOGGER.info("join declined user_id=%s", user_id)
 
 
-async def _alert_admin(bot: Bot, admin_chat_id: int, user: User) -> None:
-    """Warn the admin chat that a used link received another request.
+async def _alert_admin(bot: Bot, settings: Settings, user: User) -> None:
+    """Warn the admins in private that a used link received another request.
 
     Args:
         bot: Telegram bot that sends the warning.
-        admin_chat_id: Identifier of the admin chat.
+        settings: Application settings with the admin user identifiers.
         user: User who sent the request with an already used link.
     """
     mention = (
         f'<a href="tg://user?id={user.id}">{html.escape(user.first_name)}</a>'
     )
     text = f"⚠️ Un enlace ya usado ha recibido otra solicitud de {mention}"
-    try:
-        _ = await bot.send_message(
-            chat_id=admin_chat_id,
-            text=text,
-            parse_mode=ParseMode.HTML,
-        )
-    except TelegramError:
-        _LOGGER.warning("admin alert failed user_id=%s", user.id)
+    await notify_admins(bot, settings, text, html=True)
 
 
 async def _approve(bot: Bot, chat_id: int, user_id: int, url: str) -> None:
@@ -124,7 +118,7 @@ async def on_join_request(
         return
     if not state.store.bind_invite(link.invite_link, user.id):
         await _decline(context.bot, chat_id, user.id)
-        await _alert_admin(context.bot, settings.admin_chat_id, user)
+        await _alert_admin(context.bot, settings, user)
         return
     await _approve(context.bot, chat_id, user.id, link.invite_link)
 

@@ -1,9 +1,13 @@
-"""Authorize admin users and report invite link usage.
+"""Authorize admin users, report invite link usage and notify admins.
 
-Only the admin chat may request the '/estado' report.
+Admins act through their private chat with the bot, so that commands
+never appear in a group where other members could tap them.
 """
 
-from telegram import Update
+import logging
+
+from telegram import Bot, Update
+from telegram.error import TelegramError
 from telegram.ext import (
     BaseHandler,
     CommandHandler,
@@ -13,23 +17,58 @@ from telegram.ext import (
 from verificador_bot.config import Settings
 from verificador_bot.state import get_state
 
+_LOGGER: logging.Logger = logging.getLogger(__name__)
+
 
 def is_admin(settings: Settings, chat_id: int, user_id: int) -> bool:
-    """Tell whether a user is an administrator acting in the admin chat.
+    """Tell whether a user is an administrator in their private chat.
+
+    In a private chat the chat identifier equals the user identifier,
+    so the check only passes when the admin writes to the bot directly.
 
     Args:
-        settings: Application settings with the admin chat and user ids.
+        settings: Application settings with the admin user ids.
         chat_id: Telegram chat identifier where the action happened.
         user_id: Telegram user identifier that triggered the action.
 
     Returns:
-        True when the chat is the admin chat and the user is an admin.
+        True when the user is an admin and the chat is their private chat.
     """
-    return chat_id == settings.admin_chat_id and user_id in settings.admin_ids
+    return user_id in settings.admin_ids and chat_id == user_id
+
+
+async def notify_admins(
+    bot: Bot,
+    settings: Settings,
+    text: str,
+    *,
+    html: bool = False,
+) -> None:
+    """Send a private message to every admin.
+
+    A failure for one admin, such as one who never started the bot, is
+    logged with the user identifier only and does not stop the rest.
+
+    Args:
+        bot: Bot used to send the messages.
+        settings: Application settings with the admin user ids.
+        text: Message body to send to each admin.
+        html: Whether the body uses Telegram HTML formatting.
+    """
+    parse_mode = "HTML" if html else None
+    for admin_id in settings.admin_ids:
+        try:
+            _ = await bot.send_message(
+                chat_id=admin_id,
+                text=text,
+                parse_mode=parse_mode,
+            )
+        except TelegramError:
+            _LOGGER.warning("admin notification failed user_id=%s", admin_id)
 
 
 def estado_text(context: ContextTypes.DEFAULT_TYPE) -> str:
-    """Build the invite link usage report for the admin chat.
+    """Build the invite link usage report for the admin.
 
     Args:
         context: Callback context of the current handler.
@@ -51,7 +90,7 @@ async def on_estado(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ) -> None:
-    """Reply with invite link counts for the admin chat only.
+    """Reply with invite link counts to an admin in their private chat.
 
     Args:
         update: Incoming update carrying the command message.

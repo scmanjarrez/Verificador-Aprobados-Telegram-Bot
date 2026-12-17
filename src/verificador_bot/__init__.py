@@ -37,23 +37,32 @@ _ALLOWED_UPDATES: Final[list[str]] = [
 
 
 async def _publish_commands(settings: Settings) -> None:
-    """Register the command menus for users and for the administrator.
+    """Register the command menus for users and for each administrator.
 
-    Telegram errors are logged as warnings so the bot still starts.
+    Telegram errors are logged per administrator so one missing private
+    chat does not stop the others from being registered.
 
     Args:
-        settings: Settings with the bot token and administrator chat id.
+        settings: Settings with the bot token and administrator ids.
     """
     try:
         async with Bot(settings.bot_token) as bot:
-            await bot.set_my_commands(
+            _ = await bot.set_my_commands(
                 commands.bot_commands(admin=False),
                 scope=BotCommandScopeAllPrivateChats(),
             )
-            await bot.set_my_commands(
-                commands.bot_commands(admin=True),
-                scope=BotCommandScopeChat(settings.admin_chat_id),
-            )
+            for admin_id in settings.admin_ids:
+                try:
+                    _ = await bot.set_my_commands(
+                        commands.bot_commands(admin=True),
+                        scope=BotCommandScopeChat(admin_id),
+                    )
+                except TelegramError as err:
+                    _LOGGER.warning(
+                        "could not register commands for admin %d: %s",
+                        admin_id,
+                        err,
+                    )
     except TelegramError as err:
         _LOGGER.warning("could not register bot commands: %s", err)
 
@@ -61,19 +70,27 @@ async def _publish_commands(settings: Settings) -> None:
 async def _remove_commands(settings: Settings) -> None:
     """Remove the command menus registered for the bot.
 
-    Telegram errors are logged as warnings so the shutdown completes.
+    Telegram errors are logged per administrator so the shutdown completes.
 
     Args:
-        settings: Settings with the bot token and administrator chat id.
+        settings: Settings with the bot token and administrator ids.
     """
     try:
         async with Bot(settings.bot_token) as bot:
-            await bot.delete_my_commands(
+            _ = await bot.delete_my_commands(
                 scope=BotCommandScopeAllPrivateChats(),
             )
-            await bot.delete_my_commands(
-                scope=BotCommandScopeChat(settings.admin_chat_id),
-            )
+            for admin_id in settings.admin_ids:
+                try:
+                    _ = await bot.delete_my_commands(
+                        scope=BotCommandScopeChat(admin_id),
+                    )
+                except TelegramError as err:
+                    _LOGGER.warning(
+                        "could not delete commands for admin %d: %s",
+                        admin_id,
+                        err,
+                    )
     except TelegramError as err:
         _LOGGER.warning("could not delete bot commands: %s", err)
 

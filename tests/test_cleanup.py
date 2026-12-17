@@ -15,7 +15,6 @@ from verificador_bot.state import AppState
 from verificador_bot.store import Store
 
 _BOT_ID: str = "123:abc-sample"
-_ADMIN_CHAT_ID: int = -1009999999999
 _GROUP_ID: int = -1001234567890
 _OTHER_CHAT_ID: int = -1005555555555
 _NEW_USER_ID: int = 424242
@@ -34,7 +33,6 @@ def _settings(*, enabled: bool) -> Settings:
     return Settings(
         bot_token=_BOT_ID,
         group_id=_GROUP_ID,
-        admin_chat_id=_ADMIN_CHAT_ID,
         admin_ids=(111,),
         convocatoria="Convocatoria 2026",
         pepper="p" * 16,

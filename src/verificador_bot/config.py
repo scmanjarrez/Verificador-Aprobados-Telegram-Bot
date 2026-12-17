@@ -157,7 +157,6 @@ class TelegramSection(BaseModel):
     Attributes:
         token: Telegram bot API token.
         admin_ids: Telegram user identifiers with admin privileges.
-        admin_chat_id: Telegram chat identifier of the administrator.
         group_id: Telegram group chat identifier to monitor.
     """
 
@@ -166,9 +165,6 @@ class TelegramSection(BaseModel):
     token: str = Field(description="Telegram bot API token.")
     admin_ids: list[PositiveInt] = Field(
         description="Telegram user identifiers with admin privileges.",
-    )
-    admin_chat_id: Annotated[int, AfterValidator(_reject_zero)] = Field(
-        description="Telegram chat identifier of the administrator.",
     )
     group_id: Annotated[int, AfterValidator(_reject_zero)] = Field(
         description="Telegram group chat identifier to monitor.",
@@ -254,7 +250,6 @@ class Settings(BaseModel):
     Attributes:
         bot_token: Telegram bot API token.
         group_id: Telegram group chat identifier to monitor.
-        admin_chat_id: Telegram chat identifier of the administrator.
         admin_ids: Telegram user identifiers with admin privileges.
         convocatoria: Call name shown in the messages sent to users.
         pepper: Secret string mixed into hashes, at least 16 characters.
@@ -276,9 +271,6 @@ class Settings(BaseModel):
     bot_token: str = Field(description="Telegram bot API token.")
     group_id: int = Field(
         description="Telegram group chat identifier to monitor.",
-    )
-    admin_chat_id: int = Field(
-        description="Telegram chat identifier of the administrator.",
     )
     admin_ids: tuple[int, ...] = Field(
         description="Telegram user identifiers with admin privileges.",
@@ -397,7 +389,6 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
     return Settings(
         bot_token=telegram.token,
         group_id=telegram.group_id,
-        admin_chat_id=telegram.admin_chat_id,
         admin_ids=tuple(telegram.admin_ids),
         convocatoria=roster.convocatoria,
         pepper=roster.pepper,

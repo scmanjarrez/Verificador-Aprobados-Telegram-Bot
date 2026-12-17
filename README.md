@@ -8,10 +8,10 @@ la hace la web, que es responsabilidad de otra persona.
 ## Flujo
 1. El listado (`docs/aprobados.txt`, una persona por línea: `NOMBRE|DDDD`) está en
    el servidor.
-2. Un admin envía `/enlaces` en el chat de admins. El bot crea **un enlace de
+2. Un admin envía `/enlaces` al bot por privado. El bot crea **un enlace de
    invitación por persona** (solicitud de unión) y genera `aprobados-enlaces.txt`
    con formato `NOMBRE;CIFRAS;URL`, guardado en la carpeta de datos del servidor
-   (junto a la base SQLite, permisos 0600). El chat de admins solo recibe un aviso
+   (junto a la base SQLite, permisos 0600). El admin recibe por privado solo un aviso
    con el recuento; el TXT no se envía por Telegram.
 3. El admin recoge el TXT del servidor y se lo pasa por privado a la persona de la
    web, que lo carga. El usuario valida su identidad en la web y recibe su enlace
@@ -19,8 +19,8 @@ la hace la web, que es responsabilidad de otra persona.
 4. El usuario abre su enlace y envía la solicitud de unión al grupo. El bot:
    - **aprueba** si el enlace no se ha usado antes; ata el enlace al `user_id` y
      lo revoca;
-   - **declina** si el enlace ya está ligado a otra cuenta, y avisa en el chat
-     de admins.
+   - **declina** si el enlace ya está ligado a otra cuenta, y avisa a los admins
+     por privado.
 
 El listado no se valida al arrancar: el bot lo lee y lo valida solo al ejecutar
 `/enlaces`. Si una línea es inválida, el error aparece entonces, sin revelar su
@@ -43,8 +43,8 @@ quien deba cargarlo en la web, borrarlo cuando ya no haga falta y no versionarlo
 | `/start` | privado | Muestra el texto de bienvenida y el botón «Verificar mi identidad», que enlaza a `verification-url` (sin botón si no está configurada). |
 | `/ayuda` | cualquier chat | Lista los comandos disponibles. |
 | `/fuente` | cualquier chat | Muestra el botón «Código fuente (GitHub)». |
-| `/estado` | chat de admins | Enlaces generados, usados y sin usar. |
-| `/enlaces` | chat de admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
+| `/estado` | privado, admins | Enlaces generados, usados y sin usar. |
+| `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
 
 El menú de comandos se publica en Telegram al arrancar. El comando `/fuente` muestra
 el botón «Código fuente (GitHub)», que enlaza a
@@ -88,8 +88,7 @@ secretos y no se versiona.
 | Clave | Descripción |
 |---|---|
 | `token` | Token del bot (@BotFather). |
-| `admin-ids` | Lista de IDs de usuario admin. |
-| `admin-chat-id` | ID del chat de admins (avisos y recuento de `/enlaces`). |
+| `admin-ids` | Lista de IDs de usuario admin. Usan `/enlaces` y `/estado` por privado y reciben los avisos (deben haber pulsado `/start` al bot una vez). |
 | `group-id` | ID del grupo cerrado de aprobados. |
 
 **`[roster-settings]`**
@@ -116,7 +115,6 @@ verification-url = "https://verificar.example.com"
 [telegram-settings]
 token = "123456:ABC..."
 admin-ids = [123456789]
-admin-chat-id = -1009876543210
 group-id = -1001234567890
 
 [roster-settings]
@@ -126,18 +124,15 @@ pepper = "cadena-secreta-larga-aleatoria"
 
 ## Configuración de Telegram
 
-**Bot y chat de admins**
+**Bot y admins**
 1. Crear el bot con @BotFather y poner su token en `token`.
-2. Crear un chat de admins aparte, añadir el bot y usar su ID en
-   `admin-chat-id`. Poner los IDs de los admins en `admin-ids`.
-3. El bot del `token` debe ser **miembro del chat de admins** y **administrador
-   del grupo**. Si no, el log muestra `could not register bot commands: Chat not
-   found` y no llegan avisos. Comprobar que el token es el correcto: un
-   bot distinto en desarrollo y en producción es la causa típica.
-
-> **Aviso:** en producción no usar el mismo chat para `admin-chat-id` y
-> `group-id`. Los avisos de enlace reutilizado se publicarían en el grupo al que
-> entra la gente. Que coincidan solo en pruebas.
+2. Poner los IDs de los admins en `admin-ids`.
+3. Cada admin debe abrir el chat privado con el bot y pulsar `/start` una vez.
+   Telegram no permite que un bot escriba primero: sin ese paso no recibirán los
+   avisos (p. ej. el de enlace ya usado) ni podrán usar `/enlaces` y `/estado`.
+4. El bot del `token` debe ser **administrador del grupo**. Si no, el log muestra
+   `could not register bot commands: Chat not found`. Comprobar que el token es el
+   correcto: un bot distinto en desarrollo y en producción es la causa típica.
 
 **Grupo cerrado de aprobados**
 1. Crear un grupo nuevo, **sin enlace público**: no asignar nombre de usuario

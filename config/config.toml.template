@@ -28,8 +28,6 @@ verification-url = ""
 token = "REPLACE_WITH_BOT_TOKEN"
 # Telegram user IDs with administrator privileges.
 admin-ids = [123456789]
-# Telegram chat ID where admin notifications are sent.
-admin-chat-id = -1000000000000
 # Telegram ID of the closed group users are admitted to (the new group).
 group-id = -1000000000000
 
