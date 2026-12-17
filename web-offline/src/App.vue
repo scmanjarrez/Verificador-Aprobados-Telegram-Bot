@@ -191,6 +191,12 @@ function onRetry() {
         >
           Volver a Telegram
         </a>
+        <p
+          v-if="phase === 'ok'"
+          class="w-full text-sm text-slate-700 dark:text-slate-300"
+        >
+          Si Telegram abre el chat con el bot pero no responde, pulsa el botón INICIAR (START) de la parte inferior.
+        </p>
 
         <button
           v-if="phase === 'ok' || phase === 'error'"
