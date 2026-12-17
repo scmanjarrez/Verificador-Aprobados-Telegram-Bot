@@ -16,9 +16,6 @@ _PUNCTUATION_TABLE: dict[int, int] = {
     ord(char): ord(" ") for char in _PUNCTUATION
 }
 _DIGITS_PATTERN: re.Pattern[str] = re.compile(r"[0-9]{4}")
-_TEXT_DIGITS_PATTERN: re.Pattern[str] = re.compile(
-    r"(?<![0-9])[0-9]{4}(?![0-9])",
-)
 
 
 def canonical_key(name: str, digits: str) -> str:
@@ -68,18 +65,3 @@ def token(pepper: str, key: str) -> str:
         key.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
-
-
-def parse_digits(text: str) -> str | None:
-    """Extract the single four-digit number from user text.
-
-    Args:
-        text: Free text sent by the user.
-
-    Returns:
-        The four-digit string if exactly one is found, otherwise None.
-    """
-    matches = [match.group() for match in _TEXT_DIGITS_PATTERN.finditer(text)]
-    if len(matches) != 1:
-        return None
-    return matches[0]

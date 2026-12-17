@@ -6,11 +6,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from telegram import Chat, Message, Update, User
+from telegram import Chat, InlineKeyboardMarkup, Message, Update, User
 from telegram.ext import Application, CallbackContext, ContextTypes
 
 from verificador_bot.config import Settings
-from verificador_bot.handlers import on_help, on_start
+from verificador_bot.handlers import REPO_URL, on_help, on_start
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
 
@@ -90,6 +90,16 @@ def _recorder(sink: list[Reply]) -> Callable[..., Awaitable[None]]:
     return _reply
 
 
+def _assert_repo_keyboard(markup: object) -> None:
+    """Assert the reply carries the single repository button.
+
+    Args:
+        markup: Reply markup received by the fake reply_text.
+    """
+    assert isinstance(markup, InlineKeyboardMarkup)
+    assert markup.inline_keyboard[0][0].url == REPO_URL
+
+
 def _update(chat_type: str) -> Update:
     """Build a text update sent by the test user in the given chat type.
 
@@ -127,7 +137,7 @@ def test_start_with_url_includes_verification_link(tmp_path: Path) -> None:
     assert isinstance(text, str)
     assert "Convocatoria 2026" in text
     assert f"Verifícate aquí: {_VERIFICATION_URL}" in text
-    assert markup is None
+    _assert_repo_keyboard(markup)
     store.close()
 
 
@@ -142,10 +152,11 @@ def test_start_without_url_asks_for_link(tmp_path: Path) -> None:
         asyncio.run(on_start(update, context))
 
     assert len(replies) == 1
-    text, _markup = replies[0]
+    text, markup = replies[0]
     assert isinstance(text, str)
     assert "Pide a la organización el enlace de verificación." in text
     assert "Verifícate aquí" not in text
+    _assert_repo_keyboard(markup)
     store.close()
 
 
@@ -174,7 +185,8 @@ def test_help_replies_with_help_text(tmp_path: Path) -> None:
         asyncio.run(on_help(update, context))
 
     assert len(replies) == 1
-    text, _markup = replies[0]
+    text, markup = replies[0]
     assert isinstance(text, str)
     assert "Comandos disponibles" in text
+    _assert_repo_keyboard(markup)
     store.close()

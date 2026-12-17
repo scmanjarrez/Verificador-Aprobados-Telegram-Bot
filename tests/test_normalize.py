@@ -2,7 +2,7 @@
 
 import pytest
 
-from verificador_bot.normalize import canonical_key, parse_digits, token
+from verificador_bot.normalize import canonical_key, token
 
 
 def test_canonical_key_strips_tildes() -> None:
@@ -68,23 +68,3 @@ def test_token_is_hmac_sha256_hexdigest() -> None:
     assert all(char in "0123456789abcdef" for char in result)
     assert result == token("pepper", "ANA|1234")
     assert result != token("other", "ANA|1234")
-
-
-def test_parse_digits_finds_single_number() -> None:
-    """Return the only four-digit number in the text."""
-    assert parse_digits("mi numero es 4821, gracias") == "4821"
-
-
-def test_parse_digits_returns_none_without_number() -> None:
-    """Return None when the text has no four-digit number."""
-    assert parse_digits("hola, no tengo numero") is None
-
-
-def test_parse_digits_returns_none_for_multiple_numbers() -> None:
-    """Return None when more than one four-digit number is present."""
-    assert parse_digits("1234 o 5678") is None
-
-
-def test_parse_digits_ignores_longer_numbers() -> None:
-    """Ignore digit runs longer than four characters."""
-    assert parse_digits("ref 12345") is None

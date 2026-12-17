@@ -7,7 +7,11 @@ verified in the external web, which then hands out the link.
 import logging
 from typing import Final
 
-from telegram import Update
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+)
 from telegram.constants import ChatType, ParseMode
 from telegram.ext import (
     BaseHandler,
@@ -22,6 +26,20 @@ from verificador_bot.state import get_state
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
 _NO_URL_TEXT: Final[str] = "Pide a la organización el enlace de verificación."
+REPO_URL: Final[str] = (
+    "https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot"
+)
+
+
+def _repo_keyboard() -> InlineKeyboardMarkup:
+    """Build the inline keyboard linking to the source repository.
+
+    Returns:
+        A keyboard with a single button pointing to REPO_URL.
+    """
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("Código fuente (GitHub)", url=REPO_URL)]],
+    )
 
 
 async def on_start(
@@ -57,7 +75,10 @@ async def on_start(
         "Tras verificarte recibirás un enlace personal de invitación "
         "de un solo uso.",
     )
-    _ = await message.reply_text("\n\n".join(lines))
+    _ = await message.reply_text(
+        "\n\n".join(lines),
+        reply_markup=_repo_keyboard(),
+    )
 
 
 async def on_help(
@@ -80,6 +101,7 @@ async def on_help(
     _ = await message.reply_text(
         help_text(admin=admin),
         parse_mode=ParseMode.HTML,
+        reply_markup=_repo_keyboard(),
     )
 
 
