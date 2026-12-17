@@ -1,4 +1,4 @@
-"""Tests for the private /start and /ayuda command handlers."""
+"""Tests for the private /start, /ayuda and /fuente command handlers."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -6,11 +6,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from telegram import Chat, InlineKeyboardMarkup, Message, Update, User
+from telegram import (
+    Chat,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+    User,
+)
 from telegram.ext import Application, CallbackContext, ContextTypes
 
 from verificador_bot.config import Settings
-from verificador_bot.handlers import REPO_URL, on_help, on_start
+from verificador_bot.handlers import REPO_URL, on_help, on_source, on_start
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
 
@@ -90,14 +97,22 @@ def _recorder(sink: list[Reply]) -> Callable[..., Awaitable[None]]:
     return _reply
 
 
-def _assert_repo_keyboard(markup: object) -> None:
-    """Assert the reply carries the single repository button.
+def _assert_button(markup: object, url: str) -> InlineKeyboardButton:
+    """Assert the reply carries a single URL button pointing to url.
 
     Args:
         markup: Reply markup received by the fake reply_text.
+        url: Expected target of the single button.
+
+    Returns:
+        The only button of the keyboard.
     """
     assert isinstance(markup, InlineKeyboardMarkup)
-    assert markup.inline_keyboard[0][0].url == REPO_URL
+    assert len(markup.inline_keyboard) == 1
+    assert len(markup.inline_keyboard[0]) == 1
+    button = markup.inline_keyboard[0][0]
+    assert button.url == url
+    return button
 
 
 def _update(chat_type: str) -> Update:
@@ -136,8 +151,10 @@ def test_start_with_url_includes_verification_link(tmp_path: Path) -> None:
     text, markup = replies[0]
     assert isinstance(text, str)
     assert "Convocatoria 2026" in text
-    assert f"Verifícate aquí: {_VERIFICATION_URL}" in text
-    _assert_repo_keyboard(markup)
+    assert "Pulsa el botón para verificar tu identidad." in text
+    assert _VERIFICATION_URL not in text
+    button = _assert_button(markup, _VERIFICATION_URL)
+    assert button.text == "Verificar mi identidad"
     store.close()
 
 
@@ -156,7 +173,7 @@ def test_start_without_url_asks_for_link(tmp_path: Path) -> None:
     assert isinstance(text, str)
     assert "Pide a la organización el enlace de verificación." in text
     assert "Verifícate aquí" not in text
-    _assert_repo_keyboard(markup)
+    assert markup is None
     store.close()
 
 
@@ -188,5 +205,22 @@ def test_help_replies_with_help_text(tmp_path: Path) -> None:
     text, markup = replies[0]
     assert isinstance(text, str)
     assert "Comandos disponibles" in text
-    _assert_repo_keyboard(markup)
+    assert markup is None
+    store.close()
+
+
+def test_source_replies_with_repo_button(tmp_path: Path) -> None:
+    """Reply with a button pointing to the source repository."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, _VERIFICATION_URL)
+    update = _update(Chat.PRIVATE)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_source(update, context))
+
+    assert len(replies) == 1
+    text, markup = replies[0]
+    assert text == "Código fuente del bot:"
+    _assert_button(markup, REPO_URL)
     store.close()

@@ -40,13 +40,15 @@ quien deba cargarlo en la web, borrarlo cuando ya no haga falta y no versionarlo
 
 | Comando | Dónde | Función |
 |---|---|---|
-| `/start` | privado | Muestra el texto de bienvenida, el enlace de `verification-url` si está configurado y el botón «Código fuente (GitHub)». |
-| `/ayuda` | cualquier chat | Lista los comandos disponibles y añade el botón «Código fuente (GitHub)». |
+| `/start` | privado | Muestra el texto de bienvenida y el botón «Verificar mi identidad», que enlaza a `verification-url` (sin botón si no está configurada). |
+| `/ayuda` | cualquier chat | Lista los comandos disponibles. |
+| `/fuente` | cualquier chat | Muestra el botón «Código fuente (GitHub)». |
 | `/estado` | chat de admins | Enlaces generados, usados y sin usar. |
 | `/enlaces` | chat de admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
 
-El menú de comandos se publica en Telegram al arrancar. El botón «Código fuente
-(GitHub)» enlaza a https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot.
+El menú de comandos se publica en Telegram al arrancar. El comando `/fuente` muestra
+el botón «Código fuente (GitHub)», que enlaza a
+https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot.
 
 Generar enlaces es lento: Telegram limita su creación. La generación es
 reanudable: los enlaces ya creados se reutilizan, así que si se interrumpe basta

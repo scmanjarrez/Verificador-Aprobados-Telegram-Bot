@@ -35,6 +35,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="Lista de comandos",
     ),
     CommandSpec(
+        name="fuente",
+        description="Código fuente del bot",
+    ),
+    CommandSpec(
         name="estado",
         description="Enlaces generados y usados",
         admin=True,

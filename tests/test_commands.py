@@ -15,15 +15,14 @@ def test_public_menu_excludes_admin_commands() -> None:
     """Check that the public menu omits admin-only commands."""
     names = [cmd.command for cmd in commands.bot_commands(admin=False)]
 
-    assert "estado" not in names
-    assert "ayuda" in names
+    assert names == ["start", "ayuda", "fuente"]
 
 
 def test_admin_menu_includes_admin_commands() -> None:
     """Check that the admin menu includes every registered command."""
     names = [cmd.command for cmd in commands.bot_commands(admin=True)]
 
-    assert "estado" in names
+    assert names == ["start", "ayuda", "fuente", "estado", "enlaces"]
     assert len(names) == len(commands.COMMANDS)
 
 
@@ -32,6 +31,7 @@ def test_help_text_hides_admin_section_for_public_users() -> None:
     text = commands.help_text(admin=False)
 
     assert "/start" in text
+    assert "/fuente" in text
     assert "/estado" not in text
     assert "/enlaces" not in text
     assert "Solo admins" not in text

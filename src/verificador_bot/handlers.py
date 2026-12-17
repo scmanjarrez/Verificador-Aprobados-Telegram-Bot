@@ -1,4 +1,4 @@
-"""Telegram handlers for the private /start and /ayuda commands.
+"""Telegram handlers for the /start, /ayuda and /fuente commands.
 
 /start explains how to obtain the personal invite link: the identity is
 verified in the external web, which then hands out the link.
@@ -42,6 +42,20 @@ def _repo_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def _verification_keyboard(url: str) -> InlineKeyboardMarkup:
+    """Build the inline keyboard linking to the verification web.
+
+    Args:
+        url: Verification URL the button opens.
+
+    Returns:
+        A keyboard with a single button pointing to url.
+    """
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("Verificar mi identidad", url=url)]],
+    )
+
+
 async def on_start(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -67,8 +81,10 @@ async def on_start(
         "verificar tu identidad en la web."
     )
     lines = [intro]
+    markup: InlineKeyboardMarkup | None = None
     if settings.verification_url:
-        lines.append(f"Verifícate aquí: {settings.verification_url}")
+        lines.append("Pulsa el botón para verificar tu identidad.")
+        markup = _verification_keyboard(settings.verification_url)
     else:
         lines.append(_NO_URL_TEXT)
     lines.append(
@@ -77,7 +93,7 @@ async def on_start(
     )
     _ = await message.reply_text(
         "\n\n".join(lines),
-        reply_markup=_repo_keyboard(),
+        reply_markup=markup,
     )
 
 
@@ -101,6 +117,24 @@ async def on_help(
     _ = await message.reply_text(
         help_text(admin=admin),
         parse_mode=ParseMode.HTML,
+    )
+
+
+async def on_source(
+    update: Update,
+    _context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    """Reply with a button linking to the source repository.
+
+    Args:
+        update: Incoming /fuente command.
+        _context: Callback context of the current handler, unused.
+    """
+    message = update.effective_message
+    if message is None:
+        return
+    _ = await message.reply_text(
+        "Código fuente del bot:",
         reply_markup=_repo_keyboard(),
     )
 
@@ -108,7 +142,7 @@ async def on_help(
 def build_handlers() -> list[
     BaseHandler[Update, ContextTypes.DEFAULT_TYPE, object]
 ]:
-    """Build the handlers for the /start and /ayuda commands.
+    """Build the handlers for the /start, /ayuda and /fuente commands.
 
     Returns:
         Handlers to register on the PTB application.
@@ -116,4 +150,5 @@ def build_handlers() -> list[
     return [
         CommandHandler("start", on_start),
         CommandHandler("ayuda", on_help),
+        CommandHandler("fuente", on_source),
     ]
