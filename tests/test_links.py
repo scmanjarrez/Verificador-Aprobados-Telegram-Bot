@@ -251,6 +251,29 @@ def test_generate_links_creates_one_link_per_entry() -> None:
     assert stored.url == _URL
 
 
+def test_generate_links_reports_rows_after_each_new_link() -> None:
+    """Check that the callback gets the growing rows after each new link."""
+    store = Store(":memory:")
+    entries = [_entry("ANA PEREZ"), _entry("LUIS GOMEZ", "5678")]
+    seen: list[int] = []
+    with patch.object(
+        Bot,
+        "create_chat_invite_link",
+        new_callable=AsyncMock,
+        return_value=_link(),
+    ):
+        _ = asyncio.run(
+            generate_links(
+                _context(store, _settings(Path("unused.txt"))),
+                entries,
+                pace_seconds=_NO_PACE,
+                on_new_link=lambda rows: seen.append(len(rows)),
+            ),
+        )
+
+    assert seen == [1, _PAIR_COUNT]
+
+
 def test_generate_links_reuses_stored_link() -> None:
     """Check that an entry with a stored link does not call Telegram."""
     store = Store(":memory:")

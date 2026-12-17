@@ -45,6 +45,8 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
 # ==========================================
 # project stage: installs the non-editable package into site-packages
 # README.md is required because pyproject.toml declares readme = "README.md"
+# --reinstall-package: uv keys the cached wheel of a local project on pyproject.toml
+# only, so editing src/ would otherwise reuse the stale cached build.
 # ==========================================
 FROM deps AS project
 
@@ -53,7 +55,7 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=README.md,target=README.md \
     --mount=type=bind,source=src,target=src \
-    uv sync --no-dev --no-editable
+    uv sync --no-dev --no-editable --reinstall-package verificador-bot
 
 # ==========================================
 # final stage: only Python slim + venv, no uv or source code

@@ -312,6 +312,7 @@ async def generate_links(
     entries: Sequence[RosterEntry],
     on_progress: Callable[[int, int], Awaitable[None]] | None = None,
     pace_seconds: float = _PACE_SECONDS,
+    on_new_link: Callable[[Sequence[LinkRow]], None] | None = None,
 ) -> list[LinkRow]:
     """Create or reuse one invite link per distinct roster entry.
 
@@ -325,6 +326,9 @@ async def generate_links(
         on_progress: Optional callback receiving the processed and total
             entry counts every 50 entries.
         pace_seconds: Pause in seconds after each new invite link.
+        on_new_link: Optional callback receiving the rows processed so
+            far right after each new link is created, used to save the
+            export incrementally.
 
     Returns:
         One row per distinct entry, with its invite link.
@@ -343,10 +347,13 @@ async def generate_links(
         )
         if tok not in seen:
             seen.add(tok)
+            is_new = ctx.store.get_invite(tok) is None
             url = await _url_for(ctx, tok, len(rows) + 1, pace)
             rows.append(
                 LinkRow(name=entry.name, digits=entry.digits, url=url),
             )
+            if is_new and on_new_link is not None:
+                on_new_link(rows)
         if on_progress is not None and done % _PROGRESS_STEP == 0:
             await on_progress(done, total)
     return rows
@@ -395,8 +402,8 @@ async def run_generation(
 ) -> None:
     """Generate the links and store the TXT export on the server.
 
-    The export is written next to the database, and a partial export is
-    written on progress and on errors. The requesting admin receives only
+    The export is written next to the database after every new link and
+    on errors. The requesting admin receives only
     the counts, never names or links. Errors are logged without the roster
     content and reported to the same chat with a short message.
 
@@ -433,6 +440,7 @@ async def run_generation(
             ctx,
             entries,
             on_progress=_progress_reporter(ctx, entries, path, chat_id),
+            on_new_link=lambda done_rows: write_links_file(path, done_rows),
         )
         write_links_file(path, rows)
         created = store.count_invites() - before
