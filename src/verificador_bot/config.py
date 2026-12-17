@@ -80,8 +80,6 @@ class BotSection(BaseModel):
 
     Attributes:
         log_level: Logging verbosity, normalized to upper case.
-        max_attempts: Maximum verification attempts allowed per user.
-        attempts_ttl_seconds: Seconds before failed attempts expire.
         use_webhooks: Whether updates are received through webhooks.
         webhook_url: Public base URL; 'webhook_url_path' is appended to it
             to build the URL registered as the Telegram webhook.
@@ -90,10 +88,7 @@ class BotSection(BaseModel):
         webhook_url_path: URL path served by the webhook server.
         webhook_secret_token: Optional secret token checked on webhooks.
         clean_service_messages: Whether group service messages are deleted.
-        verification_grace_seconds: Seconds a user has to verify after being
-            warned, at least 1.
-        verification_check_interval_seconds: Seconds between checks of the
-            users pending verification, at least 1.
+        verification_url: Verification web URL shown by the /start command.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -101,14 +96,6 @@ class BotSection(BaseModel):
     log_level: Annotated[LogLevel, BeforeValidator(_upper)] = Field(
         default="INFO",
         description="Logging verbosity, normalized to upper case.",
-    )
-    max_attempts: PositiveInt = Field(
-        default=3,
-        description="Maximum verification attempts allowed per user.",
-    )
-    attempts_ttl_seconds: PositiveInt = Field(
-        default=3600,
-        description="Seconds before failed attempts expire.",
     )
     use_webhooks: bool = Field(
         default=False,
@@ -143,13 +130,9 @@ class BotSection(BaseModel):
         default=True,
         description="Whether group service messages are deleted.",
     )
-    verification_grace_seconds: PositiveInt = Field(
-        default=86400,
-        description="Seconds a user has to verify after being warned.",
-    )
-    verification_check_interval_seconds: PositiveInt = Field(
-        default=600,
-        description="Seconds between checks of users pending verification.",
+    verification_url: str = Field(
+        default="",
+        description="Verification web URL shown by the /start command.",
     )
 
     @model_validator(mode="after")
@@ -176,7 +159,6 @@ class TelegramSection(BaseModel):
         admin_ids: Telegram user identifiers with admin privileges.
         admin_chat_id: Telegram chat identifier of the administrator.
         group_id: Telegram group chat identifier to monitor.
-        group_invite_url: Invite link of the group shown to users.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -190,9 +172,6 @@ class TelegramSection(BaseModel):
     )
     group_id: Annotated[int, AfterValidator(_reject_zero)] = Field(
         description="Telegram group chat identifier to monitor.",
-    )
-    group_invite_url: str = Field(
-        description="Invite link of the group shown to users.",
     )
 
 
@@ -243,51 +222,6 @@ class PathsSection(BaseModel):
     )
 
 
-class TelethonSection(BaseModel):
-    """Telethon settings read from the optional 'telethon-settings' section.
-
-    Attributes:
-        api_id: Telegram application identifier, needed by 'audit'.
-        api_hash: Telegram application hash, needed by 'audit'.
-        session_path: Optional Telethon session file override.
-    """
-
-    model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
-
-    api_id: PositiveInt | None = Field(
-        default=None,
-        description="Telegram application identifier, needed by 'audit'.",
-    )
-    api_hash: str | None = Field(
-        default=None,
-        min_length=1,
-        description="Telegram application hash, needed by 'audit'.",
-    )
-    session_path: Path | None = Field(
-        default=None,
-        description=(
-            "Optional Telethon session file override. Defaults to"
-            " 'telethon.session' inside 'data-dir' when unset."
-        ),
-    )
-
-    @model_validator(mode="after")
-    def _check_api_pair(self) -> Self:
-        """Require api-id and api-hash to be set together.
-
-        Returns:
-            The validated section instance.
-
-        Raises:
-            ValueError: If only one of api-id or api-hash is set.
-        """
-        if (self.api_id is None) != (self.api_hash is None):
-            missing = "api-hash" if self.api_id is not None else "api-id"
-            msg = f"{missing} is required when the other key is set"
-            raise ValueError(msg)
-        return self
-
-
 class TomlConfig(BaseModel):
     """Raw TOML document layout, one model per kebab-case section.
 
@@ -296,7 +230,6 @@ class TomlConfig(BaseModel):
         telegram_settings: Telegram settings.
         roster_settings: Roster and secret settings.
         paths_settings: Filesystem locations.
-        telethon_settings: Optional Telethon settings for 'audit'.
     """
 
     model_config: ClassVar[ConfigDict] = _SECTION_CONFIG
@@ -313,12 +246,6 @@ class TomlConfig(BaseModel):
     paths_settings: PathsSection = Field(
         description="Filesystem locations, read from 'paths-settings'.",
     )
-    telethon_settings: TelethonSection | None = Field(
-        default=None,
-        description=(
-            "Optional Telethon settings, read from 'telethon-settings'."
-        ),
-    )
 
 
 class Settings(BaseModel):
@@ -329,13 +256,10 @@ class Settings(BaseModel):
         group_id: Telegram group chat identifier to monitor.
         admin_chat_id: Telegram chat identifier of the administrator.
         admin_ids: Telegram user identifiers with admin privileges.
-        group_invite_url: Invite link of the group shown to users.
         convocatoria: Call name shown in the messages sent to users.
         pepper: Secret string mixed into hashes, at least 16 characters.
         roster_path: Path to the TXT roster of approved names.
         db_path: Path to the SQLite database file.
-        max_attempts: Maximum verification attempts allowed per user.
-        attempts_ttl_seconds: Seconds before failed attempts expire.
         log_level: Logging verbosity, normalized to upper case.
         use_webhooks: Whether updates are received through webhooks.
         webhook_url: Public base URL of the webhook, or None when unset.
@@ -344,13 +268,7 @@ class Settings(BaseModel):
         webhook_url_path: URL path served by the webhook server.
         webhook_secret_token: Optional secret token checked on webhooks.
         clean_service_messages: Whether group service messages are deleted.
-        telethon_api_id: Telegram application identifier, or None when unset.
-        telethon_api_hash: Telegram application hash, or None when unset.
-        telethon_session_path: Path to the Telethon session file.
-        verification_grace_seconds: Seconds a user has to verify after being
-            warned, at least 1.
-        verification_check_interval_seconds: Seconds between checks of the
-            users pending verification, at least 1.
+        verification_url: Verification web URL shown by the /start command.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
@@ -365,9 +283,6 @@ class Settings(BaseModel):
     admin_ids: tuple[int, ...] = Field(
         description="Telegram user identifiers with admin privileges.",
     )
-    group_invite_url: str = Field(
-        description="Invite link of the group shown to users.",
-    )
     convocatoria: str = Field(
         description="Call name shown in the messages sent to users.",
     )
@@ -379,12 +294,6 @@ class Settings(BaseModel):
         description="Path to the TXT roster of approved names.",
     )
     db_path: Path = Field(description="Path to the SQLite database file.")
-    max_attempts: PositiveInt = Field(
-        description="Maximum verification attempts allowed per user.",
-    )
-    attempts_ttl_seconds: PositiveInt = Field(
-        description="Seconds before failed attempts expire.",
-    )
     log_level: LogLevel = Field(
         description="Logging verbosity, normalized to upper case.",
     )
@@ -418,27 +327,9 @@ class Settings(BaseModel):
         default=True,
         description="Whether group service messages are deleted.",
     )
-    telethon_api_id: int | None = Field(
-        default=None,
-        description="Telegram application identifier, or None when unset.",
-    )
-    telethon_api_hash: str | None = Field(
-        default=None,
-        description="Telegram application hash, or None when unset.",
-    )
-    telethon_session_path: Path = Field(
-        default=Path("data/telethon.session"),
-        description="Path to the Telethon session file.",
-    )
-    verification_grace_seconds: int = Field(
-        default=86400,
-        ge=1,
-        description="Seconds a user has to verify after being warned.",
-    )
-    verification_check_interval_seconds: int = Field(
-        default=600,
-        ge=1,
-        description="Seconds between checks of users pending verification.",
+    verification_url: str = Field(
+        default="",
+        description="Verification web URL shown by the /start command.",
     )
 
 
@@ -502,24 +393,16 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
     roster = config.roster_settings
     paths = config.paths_settings
     bot = config.bot_settings
-    telethon = config.telethon_settings or TelethonSection()
     database = paths.database or paths.data_dir / "verificador.db"
-    session = telethon.session_path or paths.data_dir / "telethon.session"
     return Settings(
-        telethon_api_id=telethon.api_id,
-        telethon_api_hash=telethon.api_hash,
-        telethon_session_path=session,
         bot_token=telegram.token,
         group_id=telegram.group_id,
         admin_chat_id=telegram.admin_chat_id,
         admin_ids=tuple(telegram.admin_ids),
-        group_invite_url=telegram.group_invite_url,
         convocatoria=roster.convocatoria,
         pepper=roster.pepper,
         roster_path=roster.path,
         db_path=database,
-        max_attempts=bot.max_attempts,
-        attempts_ttl_seconds=bot.attempts_ttl_seconds,
         log_level=bot.log_level,
         use_webhooks=bot.use_webhooks,
         webhook_url=bot.webhook_url,
@@ -528,8 +411,5 @@ def get_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
         webhook_url_path=bot.webhook_url_path,
         webhook_secret_token=bot.webhook_secret_token,
         clean_service_messages=bot.clean_service_messages,
-        verification_grace_seconds=bot.verification_grace_seconds,
-        verification_check_interval_seconds=(
-            bot.verification_check_interval_seconds
-        ),
+        verification_url=bot.verification_url,
     )

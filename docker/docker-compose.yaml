@@ -1,7 +1,8 @@
 name: verificador-bot
 
 services:
-  bot:
+  verificador-bot:
+    container_name: verificador-bot
     image: telegram:verificador-bot
     build:
       context: ..
@@ -12,15 +13,12 @@ services:
     restart: unless-stopped
     init: true                   # process reaping and signal forwarding
     read_only: true              # immutable root FS; only /app/data is writable
-    # Webhook mode only: publish the port to localhost so a reverse proxy
-    # (nginx, Caddy, ...) can forward HTTPS traffic to it. Set
-    # webhook-listen = "0.0.0.0" in config.toml so the bot listens inside
-    # the container. Polling mode needs no ports.
-    # ports:
-    #   - "127.0.0.1:8080:8080"
+    # No published ports. Telegram webhook (optional) on 8080, reachable only
+    # from the internal Docker network. Webhook mode: set webhook-listen = "0.0.0.0" in config.toml.
+    expose: ["8080"]
     volumes:
       - ../config:/app/config:ro # config.toml (token, pepper, ids)
       - ../docs/aprobados.txt:/app/docs/aprobados.txt:ro # roster TXT only; PDFs are not needed in the container
-      # SQLite database and Telethon session (e.g. data/audit.session); must be a directory mount
-      # because SQLite creates journal files next to them
+      # SQLite database; must be a directory mount because SQLite creates
+      # journal files next to it
       - ../data:/app/data

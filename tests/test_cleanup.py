@@ -9,12 +9,10 @@ from telegram import Chat, Message, Update, User
 from telegram.error import TelegramError
 from telegram.ext import Application, CallbackContext, ContextTypes
 
-from verificador_bot.attempts import Attempts
 from verificador_bot.cleanup import on_service_message
 from verificador_bot.config import Settings
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
-from verificador_bot.verify import Verifier
 
 _BOT_ID: str = "123:abc-sample"
 _ADMIN_CHAT_ID: int = -1009999999999
@@ -38,15 +36,13 @@ def _settings(*, enabled: bool) -> Settings:
         group_id=_GROUP_ID,
         admin_chat_id=_ADMIN_CHAT_ID,
         admin_ids=(111,),
-        group_invite_url="https://t.me/+invite",
         convocatoria="Convocatoria 2026",
         pepper="p" * 16,
         roster_path=Path("docs/aprobados.txt"),
         db_path=Path("data/verificador.db"),
-        max_attempts=3,
-        attempts_ttl_seconds=3600,
         log_level="INFO",
         clean_service_messages=enabled,
+        verification_url="",
     )
 
 
@@ -63,9 +59,7 @@ def _context(*, enabled: bool = True) -> ContextTypes.DEFAULT_TYPE:
     context = CallbackContext(application)
     context.bot_data[_STATE_KEY] = AppState(
         settings=_settings(enabled=enabled),
-        verifier=MagicMock(spec=Verifier),
         store=MagicMock(spec=Store),
-        attempts=MagicMock(spec=Attempts),
     )
     return context
 

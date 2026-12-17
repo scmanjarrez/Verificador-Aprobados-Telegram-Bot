@@ -28,11 +28,7 @@ class CommandSpec:
 COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         name="start",
-        description="Inicia el bot y explica cómo verificarte",
-    ),
-    CommandSpec(
-        name="verificar",
-        description="Verifícate si ya estás en el grupo",
+        description="Cómo obtener tu acceso al grupo",
     ),
     CommandSpec(
         name="ayuda",
@@ -40,12 +36,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         name="estado",
-        description="Cuántos miembros faltan por verificar",
+        description="Enlaces generados y usados",
         admin=True,
     ),
     CommandSpec(
-        name="admin",
-        description="Panel de administración con botones",
+        name="enlaces",
+        description="Genera el TXT con los enlaces de invitación",
         admin=True,
     ),
 )

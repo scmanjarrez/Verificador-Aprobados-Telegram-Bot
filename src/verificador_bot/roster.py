@@ -6,6 +6,8 @@ bot never keeps raw names in memory after loading.
 """
 
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from verificador_bot.normalize import canonical_key, token
@@ -13,6 +15,19 @@ from verificador_bot.normalize import canonical_key, token
 _COMMENT_PREFIX: str = "#"
 _SEPARATOR: str = "|"
 _DIGITS_PATTERN: re.Pattern[str] = re.compile(r"[0-9]{4}")
+
+
+@dataclass(slots=True, frozen=True)
+class RosterEntry:
+    """One raw record of the roster file.
+
+    Attributes:
+        name: Full name exactly as written in the roster.
+        digits: The four identification digits of the record.
+    """
+
+    name: str
+    digits: str
 
 
 def _parse_line(line: str) -> tuple[str, str] | None:
@@ -43,6 +58,50 @@ def _is_skipped(line: str) -> bool:
     return not stripped or stripped.startswith(_COMMENT_PREFIX)
 
 
+def _iter_entries(path: Path) -> Iterator[RosterEntry]:
+    """Yield the records of the roster file in file order.
+
+    Args:
+        path: Path to the UTF-8 TXT roster.
+
+    Yields:
+        One RosterEntry per record, without deduplication.
+
+    Raises:
+        ValueError: If a line is malformed or has an empty name. The
+            message includes the line number but never the content.
+    """
+    text = path.read_text(encoding="utf-8")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if _is_skipped(line):
+            continue
+        parsed = _parse_line(line)
+        if parsed is None:
+            msg = f"malformed roster line {lineno}"
+            raise ValueError(msg)
+        name, digits = parsed
+        if not name:
+            msg = f"empty name in roster line {lineno}"
+            raise ValueError(msg)
+        yield RosterEntry(name=name, digits=digits)
+
+
+def read_entries(path: Path) -> list[RosterEntry]:
+    """Read the roster file and return its raw records.
+
+    Args:
+        path: Path to the UTF-8 TXT roster.
+
+    Returns:
+        The records in file order, without deduplication.
+
+    Raises:
+        ValueError: If a line is malformed or has an empty name. The
+            message includes the line number but never the content.
+    """
+    return list(_iter_entries(path))
+
+
 def load_roster(path: Path, pepper: str) -> frozenset[str]:
     """Read the roster file and return the token of every entry.
 
@@ -57,21 +116,10 @@ def load_roster(path: Path, pepper: str) -> frozenset[str]:
         ValueError: If a line is malformed or has an empty name. The
             message includes the line number but never the content.
     """
-    tokens: set[str] = set()
-    text = path.read_text(encoding="utf-8")
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        if _is_skipped(line):
-            continue
-        parsed = _parse_line(line)
-        if parsed is None:
-            msg = f"malformed roster line {lineno}"
-            raise ValueError(msg)
-        name, digits = parsed
-        if not name:
-            msg = f"empty name in roster line {lineno}"
-            raise ValueError(msg)
-        tokens.add(token(pepper, canonical_key(name, digits)))
-    return frozenset(tokens)
+    return frozenset(
+        token(pepper, canonical_key(entry.name, entry.digits))
+        for entry in _iter_entries(path)
+    )
 
 
 def check_roster(path: Path, *, verbose: bool = False) -> str:

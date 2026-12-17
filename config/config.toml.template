@@ -5,10 +5,6 @@
 [bot-settings]
 # Log level: DEBUG, INFO, WARNING, ERROR or CRITICAL (normalized to uppercase).
 log-level = "INFO"
-# Failed verification attempts allowed before a user is blocked (1 or more).
-max-attempts = 3
-# Seconds before failed attempts expire (1 or more).
-attempts-ttl-seconds = 3600
 # Update delivery: false = polling (default), true = webhook.
 use-webhooks = false
 # Public HTTPS URL Telegram posts updates to (used only when use-webhooks = true).
@@ -21,12 +17,10 @@ webhook-port = 8080
 webhook-url-path = ""
 # Optional secret sent by Telegram in X-Telegram-Bot-Api-Secret-Token header.
 # webhook-secret-token = "REPLACE_WITH_RANDOM_SECRET"
-# Delete Telegram service messages (joins, leaves, approvals) in the group. Needs the "Delete messages" admin right there.
+# Delete Telegram service messages (joins, leaves) in the group. Needs the "Delete messages" admin right there.
 clean-service-messages = true
-# Seconds each unverified user gets from the moment they are warned (admin "Avisar no verificados"), then automatic expulsion. 86400 = 24 h.
-verification-grace-seconds = 86400
-# How often the automatic expulsion check runs, in seconds. Lower it only for tests.
-verification-check-interval-seconds = 600
+# URL de la web de verificación que /start enseña a los usuarios; vacío = sin enlace.
+verification-url = ""
 
 # Telegram settings.
 [telegram-settings]
@@ -36,10 +30,8 @@ token = "REPLACE_WITH_BOT_TOKEN"
 admin-ids = [123456789]
 # Telegram chat ID where admin notifications are sent.
 admin-chat-id = -1000000000000
-# Telegram ID of the group users must be verified in.
+# Telegram ID of the closed group users are admitted to (the new group).
 group-id = -1000000000000
-# Invite link to the group, shown to verified users.
-group-invite-url = "https://t.me/+REPLACE_WITH_INVITE_CODE"
 
 # Roster settings.
 [roster-settings]
@@ -57,12 +49,3 @@ pepper = "REPLACE_WITH_PEPPER_AT_LEAST_16_CHARS"
 data-dir = "data"
 # Optional override; defaults to <data-dir>/verificador.db.
 # database = "data/verificador.db"
-
-# Telethon settings (optional; only for `verificador-bot audit`).
-# Use a DEDICATED Telegram account that is a member of the group.
-# Get api-id and api-hash at https://my.telegram.org.
-# [telethon-settings]
-# api-id = 1234567
-# api-hash = "REPLACE_WITH_API_HASH"
-# Session file path (keep it in data/, never commit it).
-# session-path = "data/audit.session"

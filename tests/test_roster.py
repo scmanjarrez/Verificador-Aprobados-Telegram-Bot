@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from verificador_bot.roster import check_roster, load_roster
+from verificador_bot.roster import (
+    RosterEntry,
+    check_roster,
+    load_roster,
+    read_entries,
+)
 
 _REAL_ROSTER: Path = (
     Path(__file__).resolve().parents[1] / "docs" / "aprobados.txt"
@@ -100,6 +105,45 @@ def test_check_roster_verbose_shows_entries(tmp_path: Path) -> None:
     path = _write(tmp_path, "GARCIA LOPEZ, ANA|1234\n")
     assert "GARCIA LOPEZ, ANA|1234" not in check_roster(path)
     assert "GARCIA LOPEZ, ANA|1234" in check_roster(path, verbose=True)
+
+
+def test_read_entries_returns_records_in_order(tmp_path: Path) -> None:
+    """Return raw records in file order without deduplication."""
+    path = _write(
+        tmp_path,
+        "PEREZ, LUIS|5678\nGARCIA LOPEZ, ANA|1234\nPEREZ, LUIS|5678\n",
+    )
+    assert read_entries(path) == [
+        RosterEntry(name="PEREZ, LUIS", digits="5678"),
+        RosterEntry(name="GARCIA LOPEZ, ANA", digits="1234"),
+        RosterEntry(name="PEREZ, LUIS", digits="5678"),
+    ]
+
+
+def test_read_entries_skips_blank_and_comment_lines(tmp_path: Path) -> None:
+    """Ignore blank lines and lines starting with '#'."""
+    path = _write(
+        tmp_path,
+        "# cabecera\n\nGARCIA LOPEZ, ANA|1234\n   \n# fin\n",
+    )
+    assert read_entries(path) == [
+        RosterEntry(name="GARCIA LOPEZ, ANA", digits="1234"),
+    ]
+
+
+def test_read_entries_rejects_malformed_line(tmp_path: Path) -> None:
+    """Raise ValueError with the line number and no line content."""
+    path = _write(tmp_path, "GARCIA LOPEZ, ANA|1234\nSIN DIGITOS|12\n")
+    with pytest.raises(ValueError, match="line 2") as excinfo:
+        read_entries(path)
+    assert "SIN DIGITOS" not in str(excinfo.value)
+
+
+def test_read_entries_rejects_empty_name(tmp_path: Path) -> None:
+    """Raise ValueError when a record has no name."""
+    path = _write(tmp_path, "|1234\n")
+    with pytest.raises(ValueError, match="line 1"):
+        read_entries(path)
 
 
 def test_real_roster_loads_all_entries() -> None:

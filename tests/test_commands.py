@@ -31,8 +31,9 @@ def test_help_text_hides_admin_section_for_public_users() -> None:
     """Check that the public help text omits admin commands."""
     text = commands.help_text(admin=False)
 
-    assert "/verificar" in text
+    assert "/start" in text
     assert "/estado" not in text
+    assert "/enlaces" not in text
     assert "Solo admins" not in text
 
 
@@ -42,6 +43,14 @@ def test_help_text_shows_admin_section_for_admins() -> None:
 
     assert "Solo admins" in text
     assert "/estado" in text
+    assert "/enlaces" in text
+
+
+def test_admin_only_commands_are_enlaces_and_estado() -> None:
+    """Check that the admin-only commands are exactly the expected ones."""
+    admin_names = {spec.name for spec in commands.COMMANDS if spec.admin}
+
+    assert admin_names == {"estado", "enlaces"}
 
 
 def test_help_text_reflects_monkeypatched_commands(
@@ -54,7 +63,7 @@ def test_help_text_reflects_monkeypatched_commands(
     text = commands.help_text(admin=False)
 
     assert "/prueba - Comando &lt;nuevo&gt; &amp; más" in text
-    assert "/verificar" not in text
+    assert "/start" not in text
 
 
 def test_command_names_follow_telegram_rules() -> None:

@@ -10,8 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "pdfplumber>=0.11.11",
     "pydantic>=2.14.4",
-    "python-telegram-bot[job-queue,rate-limiter]>=21",
-    "telethon>=1.46.0",
+    "python-telegram-bot[job-queue,rate-limiter,webhooks]>=21",
 ]
 
 [project.scripts]
@@ -35,3 +34,41 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff]
+line-length = 79
+cache-dir = "/tmp/.ruff_cache"
+extend-exclude = ["services/service-profiler/scripts"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+fixable = ["ALL"]
+ignore = [ # recommended to disable with ruff formatter
+  "W191",   # tab-indentation
+  "E111",   # indentation-with-invalid-multiple
+  "E114",   # indentation-with-invalid-multiple-comment
+  "E117",   # over-indented
+  "D206",   # docstring-tab-indentation
+  "D300",   # triple-single-quotes
+  "Q000",   # bad-quotes-inline-string
+  "Q001",   # bad-quotes-multiline-string
+  "Q002",   # bad-quotes-docstring
+  "Q003",   # avoidable-escaped-quote
+  "Q004",   # unnecessary-escaped-quote
+  "COM812", # missing-trailing-comma
+  "COM819", # prohibited-trailing-comma
+  "CPY001", # missing-copyright-notice
+  "ISC002", # multi-line-implicit-string-concatenation if used without ISC001 and flake8-implicit-str-concat.allow-multiline = false
+]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 79
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"

@@ -10,15 +10,10 @@ _PEPPER: str = "p" * 16
 _BOT_ID: str = "123:abc-sample"
 _GROUP_ID: int = -1001234567890
 _ADMIN_ID: int = 111
-_MAX_ATTEMPTS: int = 3
-_TTL_SECONDS: int = 3600
 _WEBHOOK_DEFAULT_PORT: int = 8080
 _WEBHOOK_PORT: int = 9000
 _HOOK_SAMPLE: str = "sample-hook-value"
-_GRACE_DEFAULT_SECONDS: int = 86400
-_GRACE_CUSTOM_SECONDS: int = 60
-_CHECK_DEFAULT_SECONDS: int = 600
-_CHECK_CUSTOM_SECONDS: int = 5
+_VERIFICATION_URL: str = "https://verificador.example.com"
 
 
 def _toml(
@@ -40,8 +35,6 @@ def _toml(
     lines = [
         "[bot-settings]",
         f'log-level = "{log_level}"',
-        "max-attempts = 3",
-        "attempts-ttl-seconds = 3600",
         "",
         "[telegram-settings]",
         f'token = "{_BOT_ID}"',
@@ -87,13 +80,10 @@ def test_valid_config_is_loaded(tmp_path: Path) -> None:
     assert settings.group_id == _GROUP_ID
     assert settings.admin_chat_id == _ADMIN_ID
     assert settings.admin_ids == (_ADMIN_ID, 222)
-    assert settings.group_invite_url == "https://t.me/+invite"
     assert settings.convocatoria == "Convocatoria 2026"
     assert settings.pepper == _PEPPER
     assert settings.roster_path == Path("docs/aprobados.txt")
     assert settings.db_path == Path("data") / "verificador.db"
-    assert settings.max_attempts == _MAX_ATTEMPTS
-    assert settings.attempts_ttl_seconds == _TTL_SECONDS
     assert settings.log_level == "INFO"
 
 
@@ -128,15 +118,16 @@ def test_optional_values_fall_back_to_defaults(tmp_path: Path) -> None:
     settings = get_settings(_write(tmp_path, content))
 
     assert settings.log_level == "INFO"
-    assert settings.max_attempts == _MAX_ATTEMPTS
-    assert settings.attempts_ttl_seconds == _TTL_SECONDS
     assert settings.roster_path == Path("docs/aprobados.txt")
     assert settings.db_path == Path("data") / "verificador.db"
 
 
 def test_database_override_is_used(tmp_path: Path) -> None:
     """Use the explicit database path when it is configured."""
-    content = _toml() + '\ndatabase = "custom/db.sqlite"\n'
+    content = _toml().replace(
+        'data-dir = "data"',
+        'data-dir = "data"\ndatabase = "custom/db.sqlite"',
+    )
 
     settings = get_settings(_write(tmp_path, content))
 
@@ -206,96 +197,6 @@ def test_clean_service_messages_can_be_disabled(tmp_path: Path) -> None:
     settings = get_settings(_write(tmp_path, content))
 
     assert settings.clean_service_messages is False
-
-
-def test_verification_grace_seconds_defaults_to_86400(
-    tmp_path: Path,
-) -> None:
-    """Use 86400 seconds of grace when the key is absent."""
-    settings = get_settings(_write(tmp_path, _toml()))
-
-    assert settings.verification_grace_seconds == _GRACE_DEFAULT_SECONDS
-
-
-def test_verification_grace_seconds_explicit_value_is_loaded(
-    tmp_path: Path,
-) -> None:
-    """Load the grace seconds written in the bot section."""
-    line = f"verification-grace-seconds = {_GRACE_CUSTOM_SECONDS}"
-    content = _toml().replace(
-        "[telegram-settings]",
-        f"{line}\n\n[telegram-settings]",
-        1,
-    )
-
-    settings = get_settings(_write(tmp_path, content))
-
-    assert settings.verification_grace_seconds == _GRACE_CUSTOM_SECONDS
-
-
-@pytest.mark.parametrize("seconds", [0, -1])
-def test_verification_grace_seconds_below_one_is_rejected(
-    tmp_path: Path,
-    seconds: int,
-) -> None:
-    """Reject grace seconds that are zero or negative."""
-    content = _toml().replace(
-        "[telegram-settings]",
-        f"verification-grace-seconds = {seconds}\n\n[telegram-settings]",
-        1,
-    )
-
-    with pytest.raises(ValueError, match="verification-grace-seconds"):
-        get_settings(_write(tmp_path, content))
-
-
-def test_verification_check_interval_defaults_to_600(
-    tmp_path: Path,
-) -> None:
-    """Use 600 seconds between checks when the key is absent."""
-    settings = get_settings(_write(tmp_path, _toml()))
-
-    assert (
-        settings.verification_check_interval_seconds == _CHECK_DEFAULT_SECONDS
-    )
-
-
-def test_verification_check_interval_explicit_value_is_loaded(
-    tmp_path: Path,
-) -> None:
-    """Load the check interval written in the bot section."""
-    line = f"verification-check-interval-seconds = {_CHECK_CUSTOM_SECONDS}"
-    content = _toml().replace(
-        "[telegram-settings]",
-        f"{line}\n\n[telegram-settings]",
-        1,
-    )
-
-    settings = get_settings(_write(tmp_path, content))
-
-    assert settings.verification_check_interval_seconds == (
-        _CHECK_CUSTOM_SECONDS
-    )
-
-
-@pytest.mark.parametrize("seconds", [0, -1])
-def test_verification_check_interval_below_one_is_rejected(
-    tmp_path: Path,
-    seconds: int,
-) -> None:
-    """Reject check intervals that are zero or negative."""
-    content = _toml().replace(
-        "[telegram-settings]",
-        f"verification-check-interval-seconds = {seconds}\n\n"
-        "[telegram-settings]",
-        1,
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="verification-check-interval-seconds",
-    ):
-        get_settings(_write(tmp_path, content))
 
 
 def test_webhook_settings_are_loaded(tmp_path: Path) -> None:
@@ -371,81 +272,29 @@ def test_zero_admin_chat_id_is_rejected(tmp_path: Path) -> None:
         _ = get_settings(_write(tmp_path, content))
 
 
-_TELETHON_ID: int = 12345
-_TELETHON_HASH: str = "sample-api-hash"
-
-
-def _telethon_block(*lines: str) -> str:
-    """Build a 'telethon-settings' section with the given key lines.
-
-    Args:
-        *lines: TOML key lines placed under the section header.
-
-    Returns:
-        The TOML text of the section.
-    """
-    return "\n".join(["", "[telethon-settings]", *lines, ""])
-
-
-def test_telethon_section_is_optional(tmp_path: Path) -> None:
-    """Leave Telethon values unset when the section is absent."""
-    settings = get_settings(_write(tmp_path, _toml()))
-
-    assert settings.telethon_api_id is None
-    assert settings.telethon_api_hash is None
-    assert settings.telethon_session_path == Path("data/telethon.session")
-
-
-def test_telethon_pair_is_loaded(tmp_path: Path) -> None:
-    """Load api-id and api-hash when both are present."""
-    content = _toml() + _telethon_block(
-        f"api-id = {_TELETHON_ID}",
-        f'api-hash = "{_TELETHON_HASH}"',
-    )
-
-    settings = get_settings(_write(tmp_path, content))
-
-    assert settings.telethon_api_id == _TELETHON_ID
-    assert settings.telethon_api_hash == _TELETHON_HASH
-
-
-def test_telethon_api_id_without_hash_is_rejected(tmp_path: Path) -> None:
-    """Reject api-id when api-hash is missing."""
-    content = _toml() + _telethon_block(f"api-id = {_TELETHON_ID}")
-
-    with pytest.raises(ValueError, match=r"api-hash is required"):
-        _ = get_settings(_write(tmp_path, content))
-
-
-def test_telethon_api_hash_without_id_is_rejected(tmp_path: Path) -> None:
-    """Reject api-hash when api-id is missing."""
-    content = _toml() + _telethon_block(f'api-hash = "{_TELETHON_HASH}"')
-
-    with pytest.raises(ValueError, match=r"api-id is required"):
-        _ = get_settings(_write(tmp_path, content))
-
-
-def test_telethon_session_follows_data_dir(tmp_path: Path) -> None:
-    """Place the default Telethon session inside the data directory."""
-    content = _toml().replace('data-dir = "data"', 'data-dir = "custom"')
-
-    settings = get_settings(_write(tmp_path, content))
-
-    assert settings.telethon_session_path == Path("custom/telethon.session")
-
-
-def test_telethon_session_override_is_used(tmp_path: Path) -> None:
-    """Use the explicit Telethon session path when configured."""
-    content = _toml() + _telethon_block('session-path = "sessions/a.session"')
-
-    settings = get_settings(_write(tmp_path, content))
-
-    assert settings.telethon_session_path == Path("sessions/a.session")
-
-
 def test_negative_admin_id_is_rejected(tmp_path: Path) -> None:
     """Reject a negative admin user identifier."""
     content = _toml().replace("admin-ids = [111, 222]", "admin-ids = [-111]")
 
     with pytest.raises(ValueError, match=r"telegram-settings\.admin-ids"):
         _ = get_settings(_write(tmp_path, content))
+
+
+def test_verification_url_defaults_to_empty(tmp_path: Path) -> None:
+    """Default the verification URL to an empty string when absent."""
+    settings = get_settings(_write(tmp_path, _toml()))
+
+    assert settings.verification_url == ""
+
+
+def test_verification_url_is_loaded(tmp_path: Path) -> None:
+    """Load the verification URL from the bot settings section."""
+    content = _toml().replace(
+        "[telegram-settings]",
+        f'verification-url = "{_VERIFICATION_URL}"\n\n[telegram-settings]',
+        1,
+    )
+
+    settings = get_settings(_write(tmp_path, content))
+
+    assert settings.verification_url == _VERIFICATION_URL

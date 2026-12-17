@@ -14,26 +14,25 @@ from telegram import (
     Update,
 )
 from telegram.error import TelegramError
-from telegram.ext import AIORateLimiter, ApplicationBuilder
+from telegram.ext import (
+    AIORateLimiter,
+    ApplicationBuilder,
+)
 
-from verificador_bot import commands, grace
+from verificador_bot import commands
 from verificador_bot.admin import build_admin_handlers
-from verificador_bot.attempts import Attempts
 from verificador_bot.cleanup import build_cleanup_handlers
 from verificador_bot.config import Settings, get_settings
 from verificador_bot.handlers import build_handlers
-from verificador_bot.panel import build_panel_handlers
-from verificador_bot.roster import load_roster
+from verificador_bot.invites import build_invite_handlers
+from verificador_bot.links import build_links_handlers
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
-from verificador_bot.verify import Verifier
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 _ALLOWED_UPDATES: Final[list[str]] = [
     Update.MESSAGE,
     Update.CHAT_JOIN_REQUEST,
-    Update.CALLBACK_QUERY,
-    Update.CHAT_MEMBER,
 ]
 
 
@@ -100,7 +99,6 @@ def _run_bot() -> None:
     """
     settings = get_settings()
     _configure_logging(settings.log_level)
-    roster = load_roster(settings.roster_path, settings.pepper)
     store = Store(settings.db_path)
     try:
         application = (
@@ -111,34 +109,16 @@ def _run_bot() -> None:
         )
         application.bot_data["state"] = AppState(
             settings=settings,
-            verifier=Verifier(roster, store, settings.pepper),
             store=store,
-            attempts=Attempts(settings.max_attempts),
         )
         for handler in [
             *build_handlers(),
             *build_admin_handlers(),
-            *build_panel_handlers(),
+            *build_invite_handlers(),
+            *build_links_handlers(),
             *build_cleanup_handlers(),
         ]:
             application.add_handler(handler)
-        job_queue = application.job_queue
-        if job_queue is None:
-            _LOGGER.warning(
-                "job queue unavailable: automatic expulsion disabled",
-            )
-        else:
-            interval = settings.verification_check_interval_seconds
-            _ = job_queue.run_repeating(
-                grace.expel_expired,
-                interval=interval,
-                first=min(60, interval),
-                name="expel_expired",
-            )
-            _LOGGER.info(
-                "expulsion job scheduled every %d seconds",
-                interval,
-            )
         asyncio.run(_publish_commands(settings))
         try:
             if settings.use_webhooks:

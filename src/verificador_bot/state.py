@@ -4,10 +4,8 @@ from dataclasses import dataclass
 
 from telegram.ext import ContextTypes
 
-from verificador_bot.attempts import Attempts
 from verificador_bot.config import Settings
 from verificador_bot.store import Store
-from verificador_bot.verify import Verifier
 
 _STATE_KEY: str = "state"
 
@@ -18,15 +16,11 @@ class AppState:
 
     Attributes:
         settings: Validated bot configuration.
-        verifier: Checker for name and digits pairs against the roster.
-        store: SQLite storage for claims and conflicts.
-        attempts: In-memory counter of failed verification attempts.
+        store: SQLite storage for invitation links.
     """
 
     settings: Settings
-    verifier: Verifier
     store: Store
-    attempts: Attempts
 
 
 def get_state(context: ContextTypes.DEFAULT_TYPE) -> AppState:
