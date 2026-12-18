@@ -25,7 +25,7 @@ from verificador_bot.links import (
     write_links_file,
 )
 from verificador_bot.normalize import canonical_key, token
-from verificador_bot.roster import RosterEntry
+from verificador_bot.roster import RosterEntry, read_entries
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
 
@@ -910,3 +910,35 @@ def test_on_enlaces_starts_background_generation(tmp_path: Path) -> None:
     create_task.assert_called_once()
     assert context.bot_data["links_running"] is True
     assert "links_task" in context.bot_data
+
+
+def test_on_enlaces_refuses_when_all_links_exist(tmp_path: Path) -> None:
+    """Check that /enlaces is refused when every person has a link.
+
+    Args:
+        tmp_path: Temporary directory provided by pytest.
+    """
+    roster = tmp_path / "aprobados.txt"
+    _ = roster.write_text("ANA PEREZ|1234\n", encoding="utf-8")
+    settings = _settings(roster, db_path=tmp_path / "verificador.db")
+    store = Store(":memory:")
+    entries = read_entries(roster)
+    tok = token(
+        settings.pepper, canonical_key(entries[0].name, entries[0].digits)
+    )
+    _ = store.add_invite(tok, _URL)
+    context = _command_context(store, settings)
+    update = _command_update(_ADMIN_ID, _ADMIN_ID)
+    with (
+        patch.object(
+            Message,
+            "reply_text",
+            new_callable=AsyncMock,
+        ) as reply,
+        patch("verificador_bot.links.asyncio.create_task") as create_task,
+    ):
+        asyncio.run(on_enlaces(update, context))
+
+    reply.assert_awaited_once()
+    create_task.assert_not_called()
+    assert "links_running" not in context.bot_data

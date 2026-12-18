@@ -44,11 +44,14 @@ COOLDOWN_TEXT = (
 )
 TOO_LONG_TEXT = "Demasiado largo. Resúmelo en 1000 caracteres o menos."
 STEPS_TEXT = (
-    "El método alternativo consiste en validarte con el justificante de "
-    "inscripción, que puedes descargar desde ips.redsara.es (por ejemplo, "
-    "con Cl@ve). No hace falta que lo envíes al bot: la validación se hace "
-    "en tu propio navegador, sin enviarlo a ninguna parte. Si todo es "
-    "correcto, la web te devolverá a este chat.\n\n"
+    "El método alternativo consiste en validarte con el PDF del "
+    "justificante (modelo 790) de inscripción, se puede descargar "
+    "<b>ÍNTEGRO</b> del correo de inscripción del IPS remitente "
+    "<code>ips.portal060@correo.gob.es</code>. Alternativamente, puedes "
+    "descargarlo desde ips.redsara.es (inicia sesión -> Mis Inscripciones "
+    "-> Justificante de Registro). No hace falta que lo envíes al bot: la "
+    "validación se hace en tu propio navegador, sin enviarlo a ninguna "
+    "parte. Si todo es correcto, la web te devolverá a este chat.\n\n"
     "Para empezar, pulsa el botón que acaba de aparecer en tu teclado."
 )
 REJECTED_TEXT = (

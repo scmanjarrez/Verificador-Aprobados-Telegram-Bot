@@ -498,6 +498,32 @@ async def _background(
         _ = context.bot_data.pop(_TASK_KEY, None)
 
 
+def _all_links_exist(bot: Bot, state: AppState) -> bool:
+    """Tell whether every distinct roster person already has a link.
+
+    An unreadable roster counts as not complete, so the generation runs
+    and reports the error itself.
+
+    Args:
+        bot: Bot of the current context.
+        state: Shared state holding the settings and the store.
+
+    Returns:
+        True when the stored links cover all the distinct roster entries.
+    """
+    ctx = LinkContext(
+        bot=bot,
+        settings=state.settings,
+        store=state.store,
+    )
+    try:
+        entries = read_entries(state.settings.roster_path)
+    except (OSError, ValueError):
+        return False
+    total = len(_distinct_entries(state.settings, entries))
+    return total > 0 and len(_saved_rows(ctx, entries)) == total
+
+
 async def on_enlaces(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -507,7 +533,7 @@ async def on_enlaces(
     Only admins acting in their private chat with the bot may run it, so
     the command is ignored in groups and for other users. Progress and
     results go back to that private chat. A second request while a
-    generation is running is refused.
+    generation is running, or when all the links exist, is refused.
 
     Args:
         update: Incoming update carrying the command message.
@@ -523,6 +549,11 @@ async def on_enlaces(
         return
     if context.bot_data.get(_RUNNING_KEY):
         _ = await message.reply_text("Ya hay una generación en curso")
+        return
+    if _all_links_exist(context.bot, state):
+        _ = await message.reply_text(
+            "Los enlaces ya están generados para todo el listado.",
+        )
         return
     context.bot_data[_RUNNING_KEY] = True
     _ = await message.reply_text("Generando enlaces…")

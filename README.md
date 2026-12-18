@@ -47,7 +47,7 @@ Flujo en 4 pasos:
    bot envía al usuario un código de un solo uso (8 caracteres) con un botón
    `/offline CÓDIGO`. Un admin también puede generar el código a mano con `/codigo`.
 2. El usuario, por privado, envía `/offline CÓDIGO` al bot. El bot responde con el
-   botón «Abrir verificador».
+   botón «➡️ Abrir verificador ⬅️».
 3. En la web offline, el usuario elige su PDF. La validación se hace en el navegador
    y, si es correcta, el botón «Volver a Telegram» abre el bot con `/start off_…`.
 4. El bot comprueba el código y la persona del listado, y envía al usuario su
@@ -82,7 +82,7 @@ rechaza y avisa a los admins.
 ### Cómo usar la web
 Para el usuario final:
 1. Pedir un código a un admin (fuera del bot).
-2. Enviar `/offline CÓDIGO` al bot por privado y pulsar «Abrir verificador». La web
+2. Enviar `/offline CÓDIGO` al bot por privado y pulsar «➡️ Abrir verificador ⬅️». La web
    solo funciona desde ese botón (lleva el `#c=…`); abrirla a mano no sirve.
 3. Elegir el justificante PDF de inscripción IPS: el firmado, sin editar ni reescanear.
 4. Si todo va bien, pulsar «Volver a Telegram». Se abre el bot con `/start off_…` y
@@ -134,7 +134,7 @@ Reglas:
 | `/ayuda` | cualquier chat | Lista los comandos disponibles. |
 | `/fuente` | cualquier chat | Muestra el botón «Código fuente (GitHub)». |
 | `/estado` | privado, admins | Enlaces generados, usados y sin usar. |
-| `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
+| `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). Si ya hay un enlace guardado por cada persona del listado, responde que ya están generados y no hace nada. |
 | `/codigo` | privado, admins | Genera un código offline de un solo uso (ver «Método offline»). |
 | `/tickets` | privado, admins | Muestra el resumen de casos de soporte y una tarjeta por caso abierto para aceptarlo o rechazarlo (ver «Tickets de soporte»). |
 | `/offline CÓDIGO` | privado | Canjea un código offline y devuelve el botón para abrir el verificador. Acepta el código con guion (`K7QM-2XPA`) y en minúsculas. |

@@ -178,7 +178,7 @@ def _join_keyboard(url: str) -> InlineKeyboardMarkup:
         A keyboard with a single button pointing to url.
     """
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("Unirme al grupo", url=url)]],
+        [[InlineKeyboardButton("➡️ Unirme al grupo ⬅️", url=url)]],
     )
 
 
@@ -192,7 +192,7 @@ def _verifier_keyboard(url: str) -> InlineKeyboardMarkup:
         A keyboard with a single button pointing to url.
     """
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("Abrir verificador", url=url)]],
+        [[InlineKeyboardButton("➡️ Abrir verificador ⬅️", url=url)]],
     )
 
 

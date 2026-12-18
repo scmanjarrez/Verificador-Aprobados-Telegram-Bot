@@ -298,6 +298,7 @@ async def _send_steps(bot: Bot, user_id: int, code: str) -> bool:
         _ = await bot.send_message(
             chat_id=user_id,
             text=STEPS_TEXT,
+            parse_mode=ParseMode.HTML,
             reply_markup=offline_keyboard(format_code(code)),
         )
     except TelegramError:
