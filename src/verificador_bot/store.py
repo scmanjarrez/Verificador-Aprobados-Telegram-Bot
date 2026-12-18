@@ -283,6 +283,21 @@ class Store:
         ).fetchone()
         return row[0]
 
+    def code_admin(self, code: str) -> int | None:
+        """Return the admin who created an offline code.
+
+        Args:
+            code: Offline code to look up.
+
+        Returns:
+            Telegram identifier of the admin, or None if the code is unknown.
+        """
+        row: tuple[int] | None = self._conn.execute(
+            "SELECT admin_id FROM offline_codes WHERE code = ?",
+            (code,),
+        ).fetchone()
+        return None if row is None else row[0]
+
     def add_code(self, code: str, admin_id: int) -> None:
         """Store a new offline code created by an admin.
 

@@ -480,13 +480,17 @@ async def handle_offline_start(
                 cards=cards,
             )
     _LOGGER.info("offline code redeemed user_id=%s", user.id)
-    await notify_admins(
-        context.bot,
-        settings,
-        f"✅ Código <code>{format_code(code)}</code> canjeado por "
-        f"{_mention(user)}",
-        html=True,
-    )
+    admin_id = state.store.code_admin(code)
+    if admin_id is not None:
+        with suppress(TelegramError):
+            _ = await context.bot.send_message(
+                chat_id=admin_id,
+                text=(
+                    f"✅ Código <code>{format_code(code)}</code> canjeado por "
+                    f"{_mention(user)}"
+                ),
+                parse_mode=ParseMode.HTML,
+            )
 
 
 def build_offline_handlers() -> list[

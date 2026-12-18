@@ -9,7 +9,7 @@ from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Chat, Message, Update, User
+from telegram import Bot, Chat, Message, Update, User
 from telegram.error import NetworkError
 from telegram.ext import Application, CallbackContext, ContextTypes
 
@@ -264,14 +264,14 @@ async def _test_redeem_happy_path(tmp_path: Path) -> None:
     context = _context(store, settings)
     payload = _payload(_PERSON_NAME, _PERSON_DIGITS, code)
 
-    with patch(
-        "verificador_bot.offline.notify_admins",
-        new_callable=AsyncMock,
-    ) as notify:
+    with patch.object(Bot, "send_message", new_callable=AsyncMock) as send:
         await handle_offline_start(update, context, payload)
 
     _reply_text(update).assert_awaited_once()
-    notify.assert_awaited_once()
+    send.assert_awaited_once()
+    assert send.await_args is not None
+    assert send.await_args.kwargs["chat_id"] == _ADMIN_ID
+    assert "canjeado" in send.await_args.kwargs["text"]
     invite = store.get_invite(tok)
     assert invite is not None
     assert invite.user_id is None
