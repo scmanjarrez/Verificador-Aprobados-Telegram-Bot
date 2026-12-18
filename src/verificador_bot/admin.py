@@ -94,6 +94,13 @@ def estado_text(context: ContextTypes.DEFAULT_TYPE) -> str:
             f"\nCanjeados: {stats.used}"
             f"\nCaducados: {stats.expired}"
         )
+        tickets = store.ticket_stats()
+        text += (
+            f"\nTickets pendientes: {tickets.pending}"
+            f"\nTickets aceptados: {tickets.accepted}"
+            f"\nTickets rechazados: {tickets.rejected}"
+            f"\nTickets cerrados: {tickets.closed}"
+        )
     return text
 
 

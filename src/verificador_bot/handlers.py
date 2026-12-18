@@ -21,9 +21,11 @@ from telegram.ext import (
 )
 
 from verificador_bot.admin import is_admin
-from verificador_bot.commands import help_text
+from verificador_bot.commands import admin_keyboard, help_text
+from verificador_bot.config import Settings
 from verificador_bot.offline import START_PREFIX, handle_offline_start
 from verificador_bot.state import get_state
+from verificador_bot.ticket_views import TICKET_NEW_DATA
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -33,11 +35,10 @@ _INVITE_TEXT: Final[str] = (
     "<b>un solo uso</b>."
 )
 _OFFLINE_TEXT: Final[str] = (
-    "¿No tienes certificado digital? Contacta con un admin para validar "
-    "tu justificante de inscripción (790) sin certificado mediante el "
-    "método offline (mediante verificación del pdf en tu propio "
-    "navegador, sin enviar el documento a ningún lado)."
+    "¿Sin certificado? Pulsa “🙋 No tengo certificado 🙋” y describe tu "
+    "caso; un admin lo revisará."
 )
+_ADMIN_KEYBOARD_TEXT: Final[str] = "Teclado de admin activo."
 _BUTTON_PROMPT_TEXT: Final[str] = (
     "👇 Pulsa el botón de abajo 👇 para verificar tu identidad con "
     "certificado digital"
@@ -58,18 +59,36 @@ def _repo_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def _verification_keyboard(url: str) -> InlineKeyboardMarkup:
-    """Build the inline keyboard linking to the verification web.
+def _verification_keyboard(
+    settings: Settings,
+) -> InlineKeyboardMarkup | None:
+    """Build the inline keyboard of the /start message.
+
+    The first row links to the verification web when a URL is configured.
+    The second row opens a support ticket when the offline web is set.
 
     Args:
-        url: Verification URL the button opens.
+        settings: Application settings with the verification and offline
+            URLs.
 
     Returns:
-        A keyboard with a single button pointing to url.
+        The keyboard with one row per available option, or None when no
+        option is available.
     """
-    return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("➡️ Verificar mi identidad ⬅️", url=url)]],
-    )
+    rows: list[list[InlineKeyboardButton]] = []
+    if settings.verification_url:
+        verify = InlineKeyboardButton(
+            "➡️ Verificar mi identidad ⬅️",
+            url=settings.verification_url,
+        )
+        rows.append([verify])
+    if settings.offline_web_url:
+        ticket = InlineKeyboardButton(
+            "🙋 No tengo certificado 🙋",
+            callback_data=TICKET_NEW_DATA,
+        )
+        rows.append([ticket])
+    return InlineKeyboardMarkup(rows) if rows else None
 
 
 async def on_start(
@@ -98,7 +117,6 @@ async def on_start(
         return
     settings = get_state(context).settings
     convocatoria = html.escape(settings.convocatoria)
-    markup: InlineKeyboardMarkup | None = None
     if settings.verification_url:
         url = html.escape(settings.verification_url, quote=True)
         link = f'<a href="{url}">verificar tu identidad</a>'
@@ -117,12 +135,17 @@ async def on_start(
         lines.append(_OFFLINE_TEXT)
     if settings.verification_url:
         lines.append(_BUTTON_PROMPT_TEXT)
-        markup = _verification_keyboard(settings.verification_url)
     _ = await message.reply_text(
         "\n\n".join(lines),
-        reply_markup=markup,
+        reply_markup=_verification_keyboard(settings),
         parse_mode=ParseMode.HTML,
     )
+    user = update.effective_user
+    if user is not None and is_admin(settings, chat.id, user.id):
+        _ = await message.reply_text(
+            _ADMIN_KEYBOARD_TEXT,
+            reply_markup=admin_keyboard(),
+        )
 
 
 async def on_help(
@@ -144,6 +167,7 @@ async def on_help(
     admin = is_admin(state.settings, chat.id, user.id)
     _ = await message.reply_text(
         help_text(admin=admin),
+        reply_markup=admin_keyboard() if admin else None,
         parse_mode=ParseMode.HTML,
     )
 

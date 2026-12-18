@@ -11,19 +11,23 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    ReplyKeyboardMarkup,
     Update,
     User,
 )
 from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackContext, ContextTypes
 
+from verificador_bot.commands import admin_keyboard
 from verificador_bot.config import Settings
 from verificador_bot.handlers import REPO_URL, on_help, on_source, on_start
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
+from verificador_bot.ticket_views import TICKET_NEW_DATA
 
 _BOT_ID: str = "123:abc-sample"
 _USER_ID: int = 424242
+_ADMIN_ID: int = 111
 _GROUP_ID: int = -1001234567890
 _VERIFICATION_URL: str = "https://verify.example.test"
 
@@ -127,17 +131,18 @@ def _assert_button(markup: object, url: str) -> InlineKeyboardButton:
     return button
 
 
-def _update(chat_type: str) -> Update:
-    """Build a text update sent by the test user in the given chat type.
+def _update(chat_type: str, user_id: int = _USER_ID) -> Update:
+    """Build a text update sent by a user in the given chat type.
 
     Args:
         chat_type: Telegram chat type, private or supergroup.
+        user_id: Identifier of the user sending the message.
 
     Returns:
-        An update carrying a /start message from the test user.
+        An update carrying a /start message from the user.
     """
-    user = User(id=_USER_ID, first_name="Test", is_bot=False)
-    chat_id = _USER_ID if chat_type == Chat.PRIVATE else _GROUP_ID
+    user = User(id=user_id, first_name="Test", is_bot=False)
+    chat_id = user_id if chat_type == Chat.PRIVATE else _GROUP_ID
     chat = Chat(id=chat_id, type=chat_type)
     message = Message(
         message_id=1,
@@ -199,7 +204,7 @@ def test_start_with_url_puts_button_prompt_last(tmp_path: Path) -> None:
     assert isinstance(text, str)
     intro_pos = text.index("debes antes")
     invite_pos = text.index("<b>un solo uso</b>")
-    offline_pos = text.index("¿No tienes certificado digital?")
+    offline_pos = text.index("¿Sin certificado?")
     prompt_pos = text.index("👇 Pulsa el botón de abajo")
     assert intro_pos < invite_pos < offline_pos < prompt_pos
     assert "Pide a la organización" not in text
@@ -296,4 +301,142 @@ def test_source_replies_with_repo_button(tmp_path: Path) -> None:
     text, markup, _parse_mode = replies[0]
     assert text == "Código fuente del bot:"
     _ = _assert_button(markup, REPO_URL)
+    store.close()
+
+
+def _rows(
+    markup: object,
+) -> tuple[tuple[InlineKeyboardButton, ...], ...]:
+    """Return the button rows of an inline keyboard reply.
+
+    Args:
+        markup: Reply markup received by the fake reply_text.
+
+    Returns:
+        The rows of buttons of the keyboard.
+    """
+    assert isinstance(markup, InlineKeyboardMarkup)
+    return markup.inline_keyboard
+
+
+def test_start_keyboard_has_both_rows_in_order(tmp_path: Path) -> None:
+    """Put the verification row above the ticket row when both are set."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(
+        store,
+        _VERIFICATION_URL,
+        offline_web_url="https://offline.example.test",
+    )
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(_update(Chat.PRIVATE), context))
+
+    _text, markup, _parse_mode = replies[0]
+    rows = _rows(markup)
+    assert [len(row) for row in rows] == [1, 1]
+    assert rows[0][0].url == _VERIFICATION_URL
+    assert rows[0][0].text == "➡️ Verificar mi identidad ⬅️"
+    assert len(rows[1]) == 1
+    assert rows[1][0].text == "🙋 No tengo certificado 🙋"
+    assert rows[1][0].callback_data == TICKET_NEW_DATA
+    store.close()
+
+
+def test_start_keyboard_has_only_ticket_row_without_url(
+    tmp_path: Path,
+) -> None:
+    """Offer only the ticket button when the verification URL is unset."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(
+        store,
+        "",
+        offline_web_url="https://offline.example.test",
+    )
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(_update(Chat.PRIVATE), context))
+
+    _text, markup, _parse_mode = replies[0]
+    rows = _rows(markup)
+    assert len(rows) == 1
+    assert rows[0][0].callback_data == TICKET_NEW_DATA
+    store.close()
+
+
+def test_start_keyboard_has_only_url_row_without_offline(
+    tmp_path: Path,
+) -> None:
+    """Omit the ticket button when the offline web is unset."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, _VERIFICATION_URL)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(_update(Chat.PRIVATE), context))
+
+    _text, markup, _parse_mode = replies[0]
+    rows = _rows(markup)
+    assert len(rows) == 1
+    assert rows[0][0].url == _VERIFICATION_URL
+    store.close()
+
+
+def test_start_without_any_option_has_no_keyboard(tmp_path: Path) -> None:
+    """Send no keyboard when neither URL is configured."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, "")
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(_update(Chat.PRIVATE), context))
+
+    _text, markup, _parse_mode = replies[0]
+    assert markup is None
+    store.close()
+
+
+def test_start_admin_gets_admin_keyboard_message(tmp_path: Path) -> None:
+    """Send a second message with the admin keyboard to admins."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, _VERIFICATION_URL)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(_update(Chat.PRIVATE, _ADMIN_ID), context))
+
+    assert len(replies) > 1
+    _text, markup, _parse_mode = replies[-1]
+    assert isinstance(markup, ReplyKeyboardMarkup)
+    assert markup == admin_keyboard()
+    store.close()
+
+
+def test_start_user_gets_no_admin_keyboard(tmp_path: Path) -> None:
+    """Do not send the admin keyboard to regular users."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, _VERIFICATION_URL)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_start(_update(Chat.PRIVATE), context))
+
+    assert len(replies) == 1
+    assert not isinstance(replies[0][1], ReplyKeyboardMarkup)
+    store.close()
+
+
+def test_help_admin_gets_admin_keyboard(tmp_path: Path) -> None:
+    """Attach the admin keyboard to /ayuda for admins."""
+    store = Store(tmp_path / "invites.db")
+    context = _context(store, _VERIFICATION_URL)
+    replies: list[Reply] = []
+
+    with patch.object(Message, "reply_text", new=_recorder(replies)):
+        asyncio.run(on_help(_update(Chat.PRIVATE, _ADMIN_ID), context))
+
+    assert len(replies) == 1
+    _text, markup, _parse_mode = replies[0]
+    assert markup == admin_keyboard()
     store.close()

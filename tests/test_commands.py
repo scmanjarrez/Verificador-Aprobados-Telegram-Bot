@@ -9,6 +9,7 @@ from verificador_bot.commands import CommandSpec
 
 _NAME_PATTERN: re.Pattern[str] = re.compile(r"[a-z0-9_]{1,32}")
 _MAX_DESCRIPTION_LENGTH: int = 256
+_KEYBOARD_ROW_SIZE: int = 2
 
 
 def test_public_menu_excludes_admin_commands() -> None:
@@ -30,6 +31,7 @@ def test_admin_menu_includes_admin_commands() -> None:
         "estado",
         "enlaces",
         "codigo",
+        "tickets",
     ]
     assert len(names) == len(commands.COMMANDS)
 
@@ -54,11 +56,59 @@ def test_help_text_shows_admin_section_for_admins() -> None:
     assert "/enlaces" in text
 
 
-def test_admin_only_commands_are_estado_enlaces_and_codigo() -> None:
+def test_tickets_command_is_admin_only() -> None:
+    """Check that /tickets is in the admin menu but not the public one."""
+    public = [cmd.command for cmd in commands.bot_commands(admin=False)]
+    admin = [cmd.command for cmd in commands.bot_commands(admin=True)]
+
+    assert "tickets" not in public
+    assert "tickets" in admin
+
+
+def test_admin_only_commands_are_estado_enlaces_codigo_and_tickets() -> None:
     """Check that the admin-only commands are exactly the expected ones."""
     admin_names = {spec.name for spec in commands.COMMANDS if spec.admin}
 
-    assert admin_names == {"estado", "enlaces", "codigo"}
+    assert admin_names == {"estado", "enlaces", "codigo", "tickets"}
+
+
+def test_admin_keyboard_excludes_start_and_ayuda() -> None:
+    """Check that the admin keyboard omits the start and ayuda commands."""
+    texts = [
+        button.text
+        for row in commands.admin_keyboard().keyboard
+        for button in row
+    ]
+
+    assert "/start" not in texts
+    assert "/ayuda" not in texts
+
+
+def test_admin_keyboard_includes_every_other_command() -> None:
+    """Check that the admin keyboard lists all remaining commands."""
+    texts = [
+        button.text
+        for row in commands.admin_keyboard().keyboard
+        for button in row
+    ]
+    expected = [
+        f"/{spec.name}"
+        for spec in commands.COMMANDS
+        if spec.name not in {"start", "ayuda"}
+    ]
+
+    assert texts == expected
+    assert "/tickets" in texts
+
+
+def test_admin_keyboard_has_two_buttons_per_row() -> None:
+    """Check that the admin keyboard is persistent and uses 2-button rows."""
+    markup = commands.admin_keyboard()
+
+    assert markup.is_persistent is True
+    assert markup.resize_keyboard is True
+    assert all(len(row) <= _KEYBOARD_ROW_SIZE for row in markup.keyboard)
+    assert all(len(row) == _KEYBOARD_ROW_SIZE for row in markup.keyboard[:-1])
 
 
 def test_help_text_reflects_monkeypatched_commands(

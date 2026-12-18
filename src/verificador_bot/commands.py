@@ -7,7 +7,7 @@ COMMANDS is the single source for both the Telegram command menu and the
 import html
 from dataclasses import dataclass
 
-from telegram import BotCommand
+from telegram import BotCommand, KeyboardButton, ReplyKeyboardMarkup
 
 
 @dataclass(slots=True, frozen=True)
@@ -57,7 +57,15 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="Genera un código de un solo uso para /offline",
         admin=True,
     ),
+    CommandSpec(
+        name="tickets",
+        description="Tickets de soporte abiertos",
+        admin=True,
+    ),
 )
+
+_KEYBOARD_EXCLUDED: frozenset[str] = frozenset({"start", "ayuda"})
+_KEYBOARD_ROW_SIZE: int = 2
 
 
 def bot_commands(*, admin: bool) -> list[BotCommand]:
@@ -74,6 +82,29 @@ def bot_commands(*, admin: bool) -> list[BotCommand]:
         for spec in COMMANDS
         if admin or not spec.admin
     ]
+
+
+def admin_keyboard() -> ReplyKeyboardMarkup:
+    """Build the persistent reply keyboard shown to admins.
+
+    Returns:
+        A keyboard with one button per command except 'start' and
+        'ayuda', arranged two buttons per row.
+    """
+    buttons = [
+        KeyboardButton(text=f"/{spec.name}")
+        for spec in COMMANDS
+        if spec.name not in _KEYBOARD_EXCLUDED
+    ]
+    rows = [
+        buttons[index : index + _KEYBOARD_ROW_SIZE]
+        for index in range(0, len(buttons), _KEYBOARD_ROW_SIZE)
+    ]
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
+        is_persistent=True,
+        resize_keyboard=True,
+    )
 
 
 def help_text(*, admin: bool) -> str:

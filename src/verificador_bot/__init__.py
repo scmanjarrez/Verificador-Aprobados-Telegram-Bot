@@ -29,11 +29,13 @@ from verificador_bot.links import build_links_handlers
 from verificador_bot.offline import build_offline_handlers
 from verificador_bot.state import AppState
 from verificador_bot.store import Store
+from verificador_bot.tickets import build_ticket_handlers
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 _ALLOWED_UPDATES: Final[list[str]] = [
     Update.MESSAGE,
     Update.CHAT_JOIN_REQUEST,
+    Update.CALLBACK_QUERY,
 ]
 
 
@@ -135,6 +137,7 @@ def _run_bot() -> None:
             *build_invite_handlers(),
             *build_links_handlers(),
             *build_offline_handlers(),
+            *build_ticket_handlers(),
             *build_cleanup_handlers(),
         ]:
             application.add_handler(handler)

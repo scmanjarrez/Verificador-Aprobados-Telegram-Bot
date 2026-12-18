@@ -1,0 +1,508 @@
+"""Tests for the support ticket handlers."""
+
+import asyncio
+from pathlib import Path
+from typing import cast
+from unittest.mock import AsyncMock, MagicMock
+
+from telegram import Chat, ForceReply, Message, Update, User
+from telegram.error import TelegramError
+from telegram.ext import ContextTypes
+
+from verificador_bot.config import Settings
+from verificador_bot.state import AppState
+from verificador_bot.store import Store, TicketStatus
+from verificador_bot.ticket_views import (
+    ALREADY_HANDLED_TEXT,
+    COOLDOWN_TEXT,
+    NO_OPEN_TICKETS_TEXT,
+    NO_TICKET_TEXT,
+    ONLY_TEXT_TEXT,
+    REJECTED_TEXT,
+    STEPS_TEXT,
+    TOO_LONG_TEXT,
+)
+from verificador_bot.tickets import (
+    build_ticket_handlers,
+    on_ticket_decision,
+    on_ticket_new,
+    on_ticket_other,
+    on_ticket_text,
+    on_tickets,
+)
+
+_BOT_ID: str = "123:abc-sample"
+_USER_ID: int = 424242
+_OTHER_USER_ID: int = 515151
+_ADMIN_ID: int = 111
+_GROUP_ID: int = -1001234567890
+_PEPPER: str = "p" * 16
+_CODE_KEY: str = "k" * 32
+_TTL: int = 86400
+_CARD_MESSAGE_ID: int = 77
+_NEW_TICKET_TEXT: str = "No tengo el certificado"
+_TOO_LONG: int = 1001
+_CARD_COUNT: int = 2
+_HANDLER_COUNT: int = 5
+_AWAITING: str = "awaiting_ticket"
+
+
+def _settings(web_url: str = "https://web.test") -> Settings:
+    """Build settings with the offline method enabled or disabled.
+
+    Args:
+        web_url: URL of the offline web, empty to disable the method.
+
+    Returns:
+        The application settings used by the ticket tests.
+    """
+    return Settings(
+        bot_token=_BOT_ID,
+        group_id=_GROUP_ID,
+        admin_ids=(_ADMIN_ID,),
+        convocatoria="Convocatoria 2026",
+        pepper=_PEPPER,
+        roster_path=Path("roster.txt"),
+        db_path=Path("data/verificador.db"),
+        log_level="INFO",
+        offline_web_url=web_url,
+        offline_code_key=_CODE_KEY,
+        offline_code_ttl_seconds=_TTL,
+    )
+
+
+def _bot(failing_chat: int | None = None) -> AsyncMock:
+    """Build a bot mock whose sends return a message with an id.
+
+    Args:
+        failing_chat: Chat identifier whose sends raise a TelegramError.
+
+    Returns:
+        The AsyncMock that replaces the bot.
+    """
+    bot = AsyncMock()
+    sent = MagicMock(message_id=55)
+
+    async def send(chat_id: int, **_: object) -> MagicMock:
+        if chat_id == failing_chat:
+            msg = "bot was blocked by the user"
+            raise TelegramError(msg)
+        return sent
+
+    bot.send_message = AsyncMock(side_effect=send)
+    bot.get_chat = AsyncMock(side_effect=TelegramError("unknown"))
+    return bot
+
+
+def _context(
+    store: Store,
+    bot: AsyncMock,
+    web_url: str = "https://web.test",
+) -> ContextTypes.DEFAULT_TYPE:
+    """Build a callback context holding the state and a bot mock.
+
+    Args:
+        store: SQLite store used by the handlers under test.
+        bot: Bot mock used by the handlers under test.
+        web_url: URL of the offline web, empty to disable the method.
+
+    Returns:
+        A callback context whose bot data holds the application state.
+    """
+    context = MagicMock()
+    context.bot_data = {
+        "state": AppState(settings=_settings(web_url), store=store),
+    }
+    context.bot = bot
+    context.user_data = {}
+    return cast("ContextTypes.DEFAULT_TYPE", context)
+
+
+def _user_data(context: ContextTypes.DEFAULT_TYPE) -> dict[str, object]:
+    """Return the user data dict of a callback context.
+
+    Args:
+        context: Callback context built by '_context'.
+
+    Returns:
+        The mutable user data of the context.
+    """
+    data = context.user_data
+    assert data is not None
+    return data
+
+
+def _update(user_id: int, text: str | None = None) -> MagicMock:
+    """Build an update with a private message from a user.
+
+    Args:
+        user_id: Telegram identifier of the sender.
+        text: Text of the message, or None for a non-text message.
+
+    Returns:
+        A mocked update whose message replies through an AsyncMock.
+    """
+    message = MagicMock(spec=Message)
+    message.text = text
+    message.reply_text = AsyncMock()
+    update = MagicMock(spec=Update)
+    update.effective_user = User(id=user_id, first_name="Ana", is_bot=False)
+    update.effective_chat = Chat(id=user_id, type=Chat.PRIVATE)
+    update.effective_message = message
+    update.callback_query = None
+    return update
+
+
+def _callback(user_id: int, data: str) -> MagicMock:
+    """Build a button press update from a user.
+
+    Args:
+        user_id: Telegram identifier of the user pressing the button.
+        data: Callback data of the pressed button.
+
+    Returns:
+        A mocked update whose callback query answers through an AsyncMock.
+    """
+    update = _update(user_id)
+    query = MagicMock()
+    query.data = data
+    query.answer = AsyncMock()
+    query.message = MagicMock(message_id=_CARD_MESSAGE_ID)
+    update.callback_query = query
+    return update
+
+
+def _reply(update: MagicMock) -> AsyncMock:
+    """Return the reply mock of an update message.
+
+    Args:
+        update: Update built by '_update'.
+
+    Returns:
+        The AsyncMock that replaces the message reply_text.
+    """
+    return cast("AsyncMock", update.effective_message.reply_text)
+
+
+def _answer(update: MagicMock) -> AsyncMock:
+    """Return the answer mock of a callback query.
+
+    Args:
+        update: Update built by '_callback'.
+
+    Returns:
+        The AsyncMock that replaces the query answer.
+    """
+    return cast("AsyncMock", update.callback_query.answer)
+
+
+def _sent_texts(bot: AsyncMock, chat_id: int) -> list[str]:
+    """Collect the texts sent by the bot to one chat.
+
+    Args:
+        bot: Bot mock that recorded the sends.
+        chat_id: Chat identifier to filter by.
+
+    Returns:
+        The texts sent to the chat, in order.
+    """
+    calls = cast("AsyncMock", bot.send_message).call_args_list
+    return [
+        str(call.kwargs["text"])
+        for call in calls
+        if call.kwargs["chat_id"] == chat_id
+    ]
+
+
+def _open_ticket(store: Store, user_id: int = _USER_ID) -> int:
+    """Create a pending ticket for a user.
+
+    Args:
+        store: Store where the ticket is created.
+        user_id: Telegram identifier of the ticket owner.
+
+    Returns:
+        The identifier of the new ticket.
+    """
+    ticket = store.create_ticket(user_id, _NEW_TICKET_TEXT)
+    assert ticket is not None
+    return ticket.id
+
+
+def test_new_button_asks_for_description() -> None:
+    """Pressing the button asks for a description with a force reply."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        bot = _bot()
+        context = _context(store, bot)
+        update = _callback(_USER_ID, "tk:new")
+        await on_ticket_new(update, context)
+        _ = _answer(update).assert_awaited_once()
+        assert _user_data(context)[_AWAITING] is True
+        call = bot.send_message.call_args
+        assert isinstance(call.kwargs["reply_markup"], ForceReply)
+
+    asyncio.run(run())
+
+
+def test_new_button_refused_with_open_ticket() -> None:
+    """A user with an open ticket gets the open case text, not a marker."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        context = _context(store, _bot())
+        update = _callback(_USER_ID, "tk:new")
+        await on_ticket_new(update, context)
+        text = str(_answer(update).call_args.args[0])
+        assert f"#{ticket_id}" in text
+        assert _AWAITING not in _user_data(context)
+
+    asyncio.run(run())
+
+
+def test_new_button_refused_during_cooldown() -> None:
+    """A user rejected a moment ago must wait before opening a ticket."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        _ = store.reject_ticket(ticket_id, _ADMIN_ID)
+        context = _context(store, _bot())
+        update = _callback(_USER_ID, "tk:new")
+        await on_ticket_new(update, context)
+        assert _answer(update).call_args.args[0] == COOLDOWN_TEXT
+
+    asyncio.run(run())
+
+
+def test_text_without_marker_opens_nothing() -> None:
+    """Free text without the button press never creates a ticket."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        context = _context(store, _bot())
+        update = _update(_USER_ID, "hola")
+        await on_ticket_text(update, context)
+        _ = _reply(update).assert_awaited_once_with(NO_TICKET_TEXT)
+        assert store.open_ticket_of(_USER_ID) is None
+
+    asyncio.run(run())
+
+
+def test_marked_text_creates_ticket_without_notifying_admins() -> None:
+    """The text after the button press opens the ticket, no admin push."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        bot = _bot()
+        context = _context(store, bot)
+        _user_data(context)[_AWAITING] = True
+        update = _update(_USER_ID, _NEW_TICKET_TEXT)
+        await on_ticket_text(update, context)
+        ticket = store.open_ticket_of(_USER_ID)
+        assert ticket is not None
+        assert ticket.text == _NEW_TICKET_TEXT
+        assert _AWAITING not in _user_data(context)
+        assert _sent_texts(bot, _ADMIN_ID) == []
+
+    asyncio.run(run())
+
+
+def test_too_long_text_keeps_marker() -> None:
+    """A too long description is refused and the marker stays set."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        context = _context(store, _bot())
+        _user_data(context)[_AWAITING] = True
+        update = _update(_USER_ID, "x" * _TOO_LONG)
+        await on_ticket_text(update, context)
+        _ = _reply(update).assert_awaited_once_with(TOO_LONG_TEXT)
+        assert store.open_ticket_of(_USER_ID) is None
+        assert _user_data(context)[_AWAITING] is True
+
+    asyncio.run(run())
+
+
+def test_second_text_with_open_ticket_is_not_stored() -> None:
+    """With an open ticket, a later text never overwrites its description."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        _ = _open_ticket(store)
+        context = _context(store, _bot())
+        update = _update(_USER_ID, "otro texto")
+        await on_ticket_text(update, context)
+        ticket = store.open_ticket_of(_USER_ID)
+        assert ticket is not None
+        assert ticket.text == _NEW_TICKET_TEXT
+
+    asyncio.run(run())
+
+
+def test_media_gets_only_text_reply() -> None:
+    """A non-text message from a user gets the fixed text-only reply."""
+
+    async def run() -> None:
+        context = _context(Store(":memory:"), _bot())
+        update = _update(_USER_ID, None)
+        await on_ticket_other(update, context)
+        _ = _reply(update).assert_awaited_once_with(ONLY_TEXT_TEXT)
+
+    asyncio.run(run())
+
+
+def test_admin_text_is_ignored() -> None:
+    """Admin messages are never turned into tickets or replies."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        context = _context(store, _bot())
+        _user_data(context)[_AWAITING] = True
+        update = _update(_ADMIN_ID, "hola")
+        await on_ticket_text(update, context)
+        _ = _reply(update).assert_not_awaited()
+        assert store.open_ticket_of(_ADMIN_ID) is None
+
+    asyncio.run(run())
+
+
+def test_accept_issues_code_and_sends_steps() -> None:
+    """Accepting binds a code to the user and sends the steps keyboard."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        bot = _bot()
+        context = _context(store, bot)
+        update = _callback(_ADMIN_ID, f"tk:a:{ticket_id}")
+        await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.status is TicketStatus.ACCEPTED
+        assert ticket.code is not None
+        assert store.active_code(_USER_ID, _TTL) == ticket.code
+        assert _sent_texts(bot, _USER_ID) == [STEPS_TEXT]
+        feedback = _sent_texts(bot, _ADMIN_ID)
+        assert len(feedback) == 1
+        assert "Pasos enviados" in feedback[0]
+
+    asyncio.run(run())
+
+
+def test_accept_reports_failed_delivery_to_admin() -> None:
+    """A user who blocked the bot gets the code reported to the admin."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        bot = _bot(failing_chat=_USER_ID)
+        context = _context(store, bot)
+        update = _callback(_ADMIN_ID, f"tk:a:{ticket_id}")
+        await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.status is TicketStatus.ACCEPTED
+        feedback = _sent_texts(bot, _ADMIN_ID)
+        assert "No se pudo enviar" in feedback[0]
+
+    asyncio.run(run())
+
+
+def test_double_accept_issues_one_code() -> None:
+    """A second accept of the same ticket does not create another code."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        bot = _bot()
+        context = _context(store, bot)
+        await on_ticket_decision(
+            _callback(_ADMIN_ID, f"tk:a:{ticket_id}"),
+            context,
+        )
+        second = _callback(_ADMIN_ID, f"tk:a:{ticket_id}")
+        await on_ticket_decision(second, context)
+        _ = _answer(second).assert_awaited_with(ALREADY_HANDLED_TEXT)
+        assert _sent_texts(bot, _USER_ID) == [STEPS_TEXT]
+
+    asyncio.run(run())
+
+
+def test_reject_notifies_user_and_updates_card() -> None:
+    """Rejecting purges the text, notifies the user and edits the card."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        store.add_ticket_card(_ADMIN_ID, _CARD_MESSAGE_ID, ticket_id)
+        bot = _bot()
+        context = _context(store, bot)
+        update = _callback(_ADMIN_ID, f"tk:r:{ticket_id}")
+        await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.status is TicketStatus.REJECTED
+        assert ticket.text is None
+        assert _sent_texts(bot, _USER_ID) == [REJECTED_TEXT]
+        edit = cast("AsyncMock", bot.edit_message_text)
+        assert edit.call_args.kwargs["message_id"] == _CARD_MESSAGE_ID
+        assert "Rechazado" in edit.call_args.kwargs["text"]
+
+    asyncio.run(run())
+
+
+def test_non_admin_cannot_decide() -> None:
+    """A user pressing a decision button leaves the ticket untouched."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        context = _context(store, _bot())
+        update = _callback(_USER_ID, f"tk:a:{ticket_id}")
+        await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.status is TicketStatus.PENDING
+
+    asyncio.run(run())
+
+
+def test_tickets_lists_open_cards_for_admin() -> None:
+    """The /tickets command sends a summary and one card per open ticket."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        _ = _open_ticket(store, _USER_ID)
+        _ = _open_ticket(store, _OTHER_USER_ID)
+        bot = _bot()
+        context = _context(store, bot)
+        update = _update(_ADMIN_ID)
+        await on_tickets(update, context)
+        _ = _reply(update).assert_any_await(
+            "Pendientes: 2 · Aceptados: 0",
+        )
+        cards = _sent_texts(bot, _ADMIN_ID)
+        assert len(cards) == _CARD_COUNT
+        assert "Ticket #" in cards[0]
+
+    asyncio.run(run())
+
+
+def test_tickets_without_open_tickets() -> None:
+    """With no open tickets the admin gets the empty list text."""
+
+    async def run() -> None:
+        update = _update(_ADMIN_ID)
+        context = _context(Store(":memory:"), _bot())
+        await on_tickets(update, context)
+        _ = _reply(update).assert_any_await(NO_OPEN_TICKETS_TEXT)
+
+    asyncio.run(run())
+
+
+def test_build_ticket_handlers_registers_all_entry_points() -> None:
+    """The ticket flow registers five handlers."""
+    assert len(build_ticket_handlers()) == _HANDLER_COUNT

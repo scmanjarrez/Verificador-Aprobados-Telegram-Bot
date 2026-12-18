@@ -422,6 +422,53 @@ async def _test_redeem_keeps_code_when_delivery_fails(tmp_path: Path) -> None:
     store.close()
 
 
+def test_redeem_closes_accepted_ticket(tmp_path: Path) -> None:
+    """Run the redemption scenario in an event loop."""
+    asyncio.run(_test_redeem_closes_accepted_ticket(tmp_path))
+
+
+async def _test_redeem_closes_accepted_ticket(tmp_path: Path) -> None:
+    """Check that redeeming a code closes its ticket and edits the cards."""
+    roster = _roster(tmp_path / "roster.txt", [_PERSON_LINE])
+    settings = _settings(roster)
+    store = Store(":memory:")
+    code = "ABCD2345"
+    store.add_code(code, _ADMIN_ID)
+    _ = store.bind_code(code, _USER_ID, 86400)
+    store.add_invite(token(_PEPPER, _PERSON_KEY), _INVITE_URL)
+    update = _update(_USER_ID)
+    context = _context(store, settings)
+    payload = _payload(_PERSON_NAME, _PERSON_DIGITS, code)
+    ticket = MagicMock(id=7, code=code)
+    closed = MagicMock(id=7)
+
+    with (
+        patch(
+            "verificador_bot.offline.notify_admins",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "verificador_bot.offline.refresh_cards",
+            new_callable=AsyncMock,
+        ) as refresh,
+        patch.object(store, "open_ticket_of", return_value=ticket),
+        patch.object(store, "ticket_cards", return_value=["card"]),
+        patch.object(
+            store,
+            "close_ticket_by_code",
+            return_value=closed,
+        ) as close,
+    ):
+        await handle_offline_start(update, context, payload)
+
+    close.assert_called_once_with(code)
+    refresh.assert_awaited_once()
+    assert refresh.await_args is not None
+    assert refresh.await_args.args[2] is closed
+    assert refresh.await_args.kwargs["cards"] == ["card"]
+    store.close()
+
+
 def test_rejection_logs_reason_without_personal_data(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,

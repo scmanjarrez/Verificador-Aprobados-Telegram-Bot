@@ -27,6 +27,29 @@ CREATE TABLE IF NOT EXISTS offline_codes (
     used_at INTEGER,
     invite_token TEXT
 );
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    text TEXT,
+    admin_id INTEGER,
+    code TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_open
+    ON tickets(user_id) WHERE status IN ('pending', 'accepted');
+CREATE TABLE IF NOT EXISTS ticket_cards (
+    admin_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    ticket_id INTEGER NOT NULL,
+    PRIMARY KEY (admin_id, message_id)
+);
+"""
+
+_TICKET_SELECT: str = """
+SELECT id, user_id, status, created_at, updated_at, text, admin_id, code
+FROM tickets
 """
 
 
@@ -72,6 +95,57 @@ class CodeStats:
     bound: int
     used: int
     expired: int
+
+
+class TicketStatus(StrEnum):
+    """Lifecycle state of a support ticket."""
+
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    CLOSED = "closed"
+
+
+@dataclass(slots=True, frozen=True)
+class Ticket:
+    """A support ticket opened by a user.
+
+    Attributes:
+        id: Unique ticket identifier.
+        user_id: Telegram identifier of the user who opened it.
+        status: Current lifecycle state of the ticket.
+        created_at: Unix timestamp when the ticket was opened.
+        updated_at: Unix timestamp of the last state change.
+        text: User description, or None once purged.
+        admin_id: Telegram identifier of the admin who decided, if any.
+        code: Offline code issued when the ticket was accepted, if any.
+    """
+
+    id: int
+    user_id: int
+    status: TicketStatus
+    created_at: int
+    updated_at: int
+    text: str | None
+    admin_id: int | None
+    code: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class TicketStats:
+    """Counters summarising the support tickets.
+
+    Attributes:
+        pending: Tickets waiting for an admin decision.
+        accepted: Tickets accepted whose code was not used yet.
+        rejected: Tickets rejected by an admin.
+        closed: Tickets whose offline code was redeemed.
+    """
+
+    pending: int
+    accepted: int
+    rejected: int
+    closed: int
 
 
 class Store:
@@ -328,9 +402,293 @@ class Store:
             created=row[0], bound=row[1], used=row[2], expired=row[3]
         )
 
+    def create_ticket(self, user_id: int, text: str) -> Ticket | None:
+        """Open a pending ticket with the description sent by a user.
+
+        Args:
+            user_id: Telegram identifier of the user opening the ticket.
+            text: Description written by the user.
+
+        Returns:
+            The new pending ticket, or None if the user already has an
+            open ticket.
+
+        Raises:
+            RuntimeError: If SQLite does not report the new row id.
+        """
+        now = int(time.time())
+        try:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO tickets (user_id, status, created_at, updated_at,
+                text) VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, TicketStatus.PENDING.value, now, now, text),
+            )
+        except sqlite3.IntegrityError:
+            self._conn.rollback()
+            return None
+        self._conn.commit()
+        ticket_id = cursor.lastrowid
+        if ticket_id is None:
+            msg = "SQLite did not return the ticket id"
+            raise RuntimeError(msg)
+        return self.get_ticket(ticket_id)
+
+    def open_ticket_of(self, user_id: int) -> Ticket | None:
+        """Return the open ticket of a user, if any.
+
+        Args:
+            user_id: Telegram identifier of the user.
+
+        Returns:
+            The pending or accepted ticket of the user, or None.
+        """
+        row: _TicketRow | None = self._conn.execute(
+            _TICKET_SELECT
+            + """
+            WHERE user_id = ? AND status IN ('pending', 'accepted')
+            LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+        return None if row is None else _to_ticket(row)
+
+    def has_closed_ticket(self, user_id: int) -> bool:
+        """Return whether a user has a ticket that was closed.
+
+        Args:
+            user_id: Telegram identifier of the user.
+
+        Returns:
+            True if the user has at least one closed ticket.
+        """
+        row: tuple[int] = self._conn.execute(
+            """
+            SELECT EXISTS(SELECT 1 FROM tickets WHERE user_id = ? AND
+            status = 'closed')
+            """,
+            (user_id,),
+        ).fetchone()
+        return bool(row[0])
+
+    def last_rejected_at(self, user_id: int) -> int | None:
+        """Return when the user's most recent ticket was rejected.
+
+        Args:
+            user_id: Telegram identifier of the user.
+
+        Returns:
+            Unix timestamp of the latest rejection, or None if none.
+        """
+        row: tuple[int | None] = self._conn.execute(
+            """
+            SELECT MAX(updated_at) FROM tickets WHERE user_id = ? AND
+            status = 'rejected'
+            """,
+            (user_id,),
+        ).fetchone()
+        return row[0]
+
+    def get_ticket(self, ticket_id: int) -> Ticket | None:
+        """Return the ticket with the given identifier.
+
+        Args:
+            ticket_id: Unique ticket identifier.
+
+        Returns:
+            The matching ticket, or None if it does not exist.
+        """
+        row: _TicketRow | None = self._conn.execute(
+            _TICKET_SELECT + " WHERE id = ?",
+            (ticket_id,),
+        ).fetchone()
+        return None if row is None else _to_ticket(row)
+
+    def accept_ticket(self, ticket_id: int, admin_id: int, code: str) -> bool:
+        """Accept a pending ticket and attach the offline code to it.
+
+        Args:
+            ticket_id: Unique ticket identifier.
+            admin_id: Telegram identifier of the deciding admin.
+            code: Offline code issued for the ticket.
+
+        Returns:
+            True if the ticket was pending and is now accepted.
+        """
+        cursor = self._conn.execute(
+            """
+            UPDATE tickets SET status = 'accepted', admin_id = ?, code = ?,
+            updated_at = ? WHERE id = ? AND status = 'pending'
+            """,
+            (admin_id, code, int(time.time()), ticket_id),
+        )
+        self._conn.commit()
+        return cursor.rowcount == 1
+
+    def reject_ticket(self, ticket_id: int, admin_id: int) -> bool:
+        """Reject a pending ticket, purging its text and admin cards.
+
+        Args:
+            ticket_id: Unique ticket identifier.
+            admin_id: Telegram identifier of the deciding admin.
+
+        Returns:
+            True if the ticket was pending and is now rejected.
+        """
+        cursor = self._conn.execute(
+            """
+            UPDATE tickets SET status = 'rejected', admin_id = ?, text =
+            NULL, updated_at = ? WHERE id = ? AND status = 'pending'
+            """,
+            (admin_id, int(time.time()), ticket_id),
+        )
+        updated = cursor.rowcount == 1
+        if updated:
+            _ = self._conn.execute(
+                "DELETE FROM ticket_cards WHERE ticket_id = ?",
+                (ticket_id,),
+            )
+        self._conn.commit()
+        return updated
+
+    def close_ticket_by_code(self, code: str) -> Ticket | None:
+        """Close the accepted ticket that owns an offline code.
+
+        Args:
+            code: Offline code that was redeemed.
+
+        Returns:
+            The closed ticket, or None if no accepted ticket has the code.
+        """
+        row: _TicketRow | None = self._conn.execute(
+            _TICKET_SELECT + " WHERE code = ? AND status = 'accepted'",
+            (code,),
+        ).fetchone()
+        if row is None:
+            return None
+        ticket = _to_ticket(row)
+        _ = self._conn.execute(
+            """
+            UPDATE tickets SET status = 'closed', text = NULL,
+            updated_at = ? WHERE id = ?
+            """,
+            (int(time.time()), ticket.id),
+        )
+        _ = self._conn.execute(
+            "DELETE FROM ticket_cards WHERE ticket_id = ?",
+            (ticket.id,),
+        )
+        self._conn.commit()
+        return self.get_ticket(ticket.id)
+
+    def open_tickets(self, limit: int) -> list[Ticket]:
+        """Return open tickets, pending ones first.
+
+        Args:
+            limit: Maximum number of tickets to return.
+
+        Returns:
+            Pending tickets then accepted ones, each ordered by id.
+        """
+        rows: list[_TicketRow] = self._conn.execute(
+            _TICKET_SELECT
+            + """
+            WHERE status IN ('pending', 'accepted')
+            ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [_to_ticket(row) for row in rows]
+
+    def add_ticket_card(
+        self,
+        admin_id: int,
+        message_id: int,
+        ticket_id: int,
+    ) -> None:
+        """Record an admin message that shows a ticket card.
+
+        Args:
+            admin_id: Telegram identifier of the admin who got the card.
+            message_id: Identifier of the card message in the admin chat.
+            ticket_id: Unique ticket identifier shown by the card.
+        """
+        _ = self._conn.execute(
+            """
+            INSERT OR IGNORE INTO ticket_cards (admin_id, message_id,
+            ticket_id) VALUES (?, ?, ?)
+            """,
+            (admin_id, message_id, ticket_id),
+        )
+        self._conn.commit()
+
+    def ticket_cards(self, ticket_id: int) -> list[tuple[int, int]]:
+        """Return the admin cards shown for a ticket.
+
+        Args:
+            ticket_id: Unique ticket identifier.
+
+        Returns:
+            Pairs of admin identifier and message identifier, in insertion
+            order.
+        """
+        rows: list[tuple[int, int]] = self._conn.execute(
+            """
+            SELECT admin_id, message_id FROM ticket_cards WHERE ticket_id =
+            ? ORDER BY rowid
+            """,
+            (ticket_id,),
+        ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def ticket_stats(self) -> TicketStats:
+        """Return counters summarising the support tickets.
+
+        Returns:
+            The counters of pending, accepted, rejected and closed tickets.
+        """
+        row: tuple[int, int, int, int] = self._conn.execute(
+            """
+            SELECT COALESCE(SUM(status = 'pending'), 0),
+            COALESCE(SUM(status = 'accepted'), 0),
+            COALESCE(SUM(status = 'rejected'), 0),
+            COALESCE(SUM(status = 'closed'), 0)
+            FROM tickets
+            """,
+        ).fetchone()
+        return TicketStats(
+            pending=row[0], accepted=row[1], rejected=row[2], closed=row[3]
+        )
+
     def close(self) -> None:
         """Close the database connection."""
         self._conn.close()
+
+
+_TicketRow = tuple[int, int, str, int, int, str | None, int | None, str | None]
+
+
+def _to_ticket(row: _TicketRow) -> Ticket:
+    """Convert a database row into a ticket.
+
+    Args:
+        row: Row selected in the column order of _TICKET_SELECT.
+
+    Returns:
+        The ticket built from the row.
+    """
+    return Ticket(
+        id=row[0],
+        user_id=row[1],
+        status=TicketStatus(row[2]),
+        created_at=row[3],
+        updated_at=row[4],
+        text=row[5],
+        admin_id=row[6],
+        code=row[7],
+    )
 
 
 def _to_invite(

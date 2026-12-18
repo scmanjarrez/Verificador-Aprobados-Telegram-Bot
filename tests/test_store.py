@@ -11,6 +11,8 @@ from verificador_bot.store import (
     CodeStats,
     InviteLink,
     Store,
+    TicketStats,
+    TicketStatus,
 )
 
 ALPHA: str = "hash-alpha"
@@ -303,3 +305,157 @@ def test_code_stats_empty_store(store: Store) -> None:
     assert store.code_stats(TTL) == CodeStats(
         created=0, bound=0, used=0, expired=0
     )
+
+
+TICKET_TEXT: str = "no tengo certificado"
+ADMIN_TWO: int = 3
+USER_C: int = 9
+CARD_ONE: int = 100
+CARD_TWO: int = 101
+
+
+def test_create_ticket_stores_pending(store: Store) -> None:
+    """Open a pending ticket that keeps the user's description."""
+    ticket = store.create_ticket(USER_A, TICKET_TEXT)
+
+    assert ticket is not None
+    assert ticket.user_id == USER_A
+    assert ticket.status is TicketStatus.PENDING
+    assert ticket.text == TICKET_TEXT
+    assert ticket.admin_id is None
+    assert ticket.code is None
+
+
+def test_create_ticket_none_when_open(store: Store) -> None:
+    """Refuse a second open ticket and keep the first text."""
+    _ = store.create_ticket(USER_A, TICKET_TEXT)
+
+    assert store.create_ticket(USER_A, "otro texto") is None
+    open_ticket = store.open_ticket_of(USER_A)
+    assert open_ticket is not None
+    assert open_ticket.text == TICKET_TEXT
+
+
+def test_open_ticket_of_none_without_ticket(store: Store) -> None:
+    """Return None when the user has never opened a ticket."""
+    assert store.open_ticket_of(USER_A) is None
+
+
+def test_accept_ticket_only_once(store: Store) -> None:
+    """Accept a pending ticket once and refuse a second decision."""
+    ticket = store.create_ticket(USER_A, TICKET_TEXT)
+    assert ticket is not None
+
+    assert store.accept_ticket(ticket.id, ADMIN, CODE_ONE) is True
+    assert store.accept_ticket(ticket.id, ADMIN_TWO, CODE_TWO) is False
+    stored = store.get_ticket(ticket.id)
+    assert stored is not None
+    assert stored.status is TicketStatus.ACCEPTED
+    assert stored.admin_id == ADMIN
+    assert stored.code == CODE_ONE
+
+
+def test_reject_ticket_purges_text_and_cards(store: Store) -> None:
+    """Drop the text and the admin cards when a ticket is rejected."""
+    ticket = store.create_ticket(USER_A, TICKET_TEXT)
+    assert ticket is not None
+    store.add_ticket_card(ADMIN, CARD_ONE, ticket.id)
+
+    assert store.reject_ticket(ticket.id, ADMIN) is True
+    assert store.reject_ticket(ticket.id, ADMIN) is False
+    stored = store.get_ticket(ticket.id)
+    assert stored is not None
+    assert stored.status is TicketStatus.REJECTED
+    assert stored.text is None
+    assert store.ticket_cards(ticket.id) == []
+
+
+def test_close_ticket_by_code_closes_and_purges(store: Store) -> None:
+    """Close the accepted ticket of a code and purge its text and cards."""
+    ticket = store.create_ticket(USER_A, TICKET_TEXT)
+    assert ticket is not None
+    _ = store.accept_ticket(ticket.id, ADMIN, CODE_ONE)
+    store.add_ticket_card(ADMIN, CARD_ONE, ticket.id)
+
+    closed = store.close_ticket_by_code(CODE_ONE)
+    assert closed is not None
+    assert closed.status is TicketStatus.CLOSED
+    assert closed.text is None
+    assert store.ticket_cards(ticket.id) == []
+    assert store.close_ticket_by_code(CODE_ONE) is None
+
+
+def test_has_closed_ticket_after_close(store: Store) -> None:
+    """Report a closed ticket only after its code is redeemed."""
+    ticket = store.create_ticket(USER_A, TICKET_TEXT)
+    assert ticket is not None
+    _ = store.accept_ticket(ticket.id, ADMIN, CODE_ONE)
+    assert store.has_closed_ticket(USER_A) is False
+
+    _ = store.close_ticket_by_code(CODE_ONE)
+    assert store.has_closed_ticket(USER_A) is True
+
+
+def test_last_rejected_at_reports_rejection(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return the timestamp of the latest rejection of a user."""
+    assert store.last_rejected_at(USER_A) is None
+    _set_clock(monkeypatch, NOW)
+    ticket = store.create_ticket(USER_A, TICKET_TEXT)
+    assert ticket is not None
+
+    _ = store.reject_ticket(ticket.id, ADMIN)
+    assert store.last_rejected_at(USER_A) == NOW
+
+
+def test_ticket_cards_maps_messages(store: Store) -> None:
+    """Map each admin card message to the ticket it shows."""
+    first = store.create_ticket(USER_A, TICKET_TEXT)
+    second = store.create_ticket(USER_B, TICKET_TEXT)
+    assert first is not None
+    assert second is not None
+
+    store.add_ticket_card(ADMIN, CARD_ONE, first.id)
+    store.add_ticket_card(ADMIN_TWO, CARD_TWO, first.id)
+    store.add_ticket_card(ADMIN, CARD_TWO, second.id)
+
+    assert store.ticket_cards(first.id) == [
+        (ADMIN, CARD_ONE),
+        (ADMIN_TWO, CARD_TWO),
+    ]
+    assert store.ticket_cards(second.id) == [(ADMIN, CARD_TWO)]
+
+
+def test_ticket_stats_counts_every_state(store: Store) -> None:
+    """Count pending, accepted and rejected tickets separately."""
+    assert store.ticket_stats() == TicketStats(
+        pending=0, accepted=0, rejected=0, closed=0
+    )
+    _ = store.create_ticket(USER_A, TICKET_TEXT)
+    accepted = store.create_ticket(USER_B, TICKET_TEXT)
+    rejected = store.create_ticket(USER_C, TICKET_TEXT)
+    assert accepted is not None
+    assert rejected is not None
+    _ = store.accept_ticket(accepted.id, ADMIN, CODE_ONE)
+    _ = store.reject_ticket(rejected.id, ADMIN)
+
+    assert store.ticket_stats() == TicketStats(
+        pending=1, accepted=1, rejected=1, closed=0
+    )
+
+
+def test_open_tickets_lists_pending_first(store: Store) -> None:
+    """Return pending tickets before accepted ones, each by id."""
+    first = store.create_ticket(USER_A, TICKET_TEXT)
+    second = store.create_ticket(USER_B, TICKET_TEXT)
+    third = store.create_ticket(USER_C, TICKET_TEXT)
+    assert first is not None
+    assert second is not None
+    assert third is not None
+    _ = store.accept_ticket(first.id, ADMIN, CODE_ONE)
+
+    ids = [ticket.id for ticket in store.open_tickets(10)]
+    assert ids == [second.id, third.id, first.id]
+    assert len(store.open_tickets(2)) == TWO

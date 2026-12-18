@@ -42,8 +42,10 @@ justificante de inscripción IPS (PDF firmado por el sello de la AEAD). Reutiliz
 mismo enlace personal de cada persona.
 
 Flujo en 4 pasos:
-1. El usuario contacta con un admin (fuera del bot). El admin, por privado, envía
-   `/codigo`: el bot responde con un código de un solo uso (8 caracteres).
+1. El usuario abre un caso dentro del bot: pulsa «🙋 No tengo certificado 🙋» en
+   `/start` y describe su caso (ver «Tickets de soporte»). Un admin lo acepta y el
+   bot envía al usuario un código de un solo uso (8 caracteres) con un botón
+   `/offline CÓDIGO`. Un admin también puede generar el código a mano con `/codigo`.
 2. El usuario, por privado, envía `/offline CÓDIGO` al bot. El bot responde con el
    botón «Abrir verificador».
 3. En la web offline, el usuario elige su PDF. La validación se hace en el navegador
@@ -96,6 +98,34 @@ Errores comunes:
 Para admins: el canje requiere haber ejecutado `/enlaces` antes. Sin enlace generado
 para esa persona, el canje falla y se avisa.
 
+## Tickets de soporte
+Canal para quien no tiene certificado digital y pide el método offline, sin salir
+del bot. Solo está activo si `offline-settings.web-url` está configurada.
+
+Flujo:
+1. El usuario pulsa «🙋 No tengo certificado 🙋» en `/start` y escribe su
+   descripción en un único mensaje de texto (sin DNI ni PDF). Abrir el caso no avisa
+   a ningún admin.
+2. El admin ve los casos abiertos con `/tickets` (en su teclado aparece como botón)
+   y elige:
+   - **✅ Aceptar y generar código**: el bot genera el código, lo ata a la cuenta
+     del usuario y le envía los pasos con el botón `/offline CÓDIGO`. El admin recibe
+     confirmación con el código por si hay que entregarlo por otra vía.
+   - **❌ Rechazar**: el usuario recibe un aviso fijo y no puede abrir otro caso
+     durante 24 horas.
+3. Al canjear el código con `/offline`, el caso se cierra solo.
+
+Reglas:
+- Un caso abierto por usuario. Mientras esté abierto, el resto de mensajes del usuario
+  no se guardan. Tras cerrarse (ya tiene su enlace) no puede abrir otro.
+- Texto de hasta 1000 caracteres. Las fotos, documentos u otros adjuntos no se aceptan.
+- No hay conversación admin-usuario: los avisos al usuario son fijos.
+- Un admin ve la lista con `/tickets` y solo recibe las tarjetas de los casos que pide;
+  si el usuario escribe después, hay que volver a pedir `/tickets`.
+- Los códigos de casos aceptados caducan como cualquier código offline. Si caducan
+  antes de canjearse, el admin lo ve marcado en `/tickets` y puede usar `/codigo`
+  para entregar otro por fuera del bot.
+
 ## Comandos
 
 | Comando | Dónde | Función |
@@ -106,6 +136,7 @@ para esa persona, el canje falla y se avisa.
 | `/estado` | privado, admins | Enlaces generados, usados y sin usar. |
 | `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). |
 | `/codigo` | privado, admins | Genera un código offline de un solo uso (ver «Método offline»). |
+| `/tickets` | privado, admins | Muestra el resumen de casos de soporte y una tarjeta por caso abierto para aceptarlo o rechazarlo (ver «Tickets de soporte»). |
 | `/offline CÓDIGO` | privado | Canjea un código offline y devuelve el botón para abrir el verificador. Acepta el código con guion (`K7QM-2XPA`) y en minúsculas. |
 
 El menú de comandos se publica en Telegram al arrancar. El comando `/fuente` muestra
@@ -123,6 +154,10 @@ con volver a enviar `/enlaces`. El progreso se informa cada 50 enlaces.
 - El nombre no se guarda en la base de datos; solo se lee para generar el TXT.
 - El TXT de enlaces (`aprobados-enlaces.txt`) se guarda en disco, en la carpeta de
   datos, con permisos 0600. No se envía por Telegram. Borrarlo cuando ya no haga falta.
+- El texto que el usuario escribe en un caso de soporte se guarda en la base solo
+  mientras el caso está abierto. Al cerrarlo (canje) o rechazarlo se borra. Quedan
+  solo metadatos (id, usuario, estado, fechas, admin y código). Abrir un caso no
+  avisa a los admins.
 - No se registran en logs los enlaces ni los datos de las personas.
 
 ## Configuración

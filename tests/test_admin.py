@@ -188,6 +188,40 @@ def test_estado_text_counts_generated_used_and_unused(
         store.close()
 
 
+def test_estado_text_shows_ticket_counters_when_offline_enabled(
+    tmp_path: Path,
+) -> None:
+    """Report ticket counters only when the offline method is active.
+
+    Args:
+        tmp_path: Temporary directory for the SQLite database.
+    """
+    store = Store(tmp_path / "estado-tickets.db")
+    try:
+        application = Application.builder().token(_BOT_ID).build()
+        context = CallbackContext(application=application)
+
+        application.bot_data["state"] = AppState(
+            settings=_settings().model_copy(
+                update={"offline_web_url": "https://offline.example"},
+            ),
+            store=store,
+        )
+        text = estado_text(context)
+        assert "Tickets pendientes: 0" in text
+        assert "Tickets aceptados: 0" in text
+        assert "Tickets rechazados: 0" in text
+        assert "Tickets cerrados: 0" in text
+
+        application.bot_data["state"] = AppState(
+            settings=_settings(),
+            store=store,
+        )
+        assert "Tickets pendientes" not in estado_text(context)
+    finally:
+        store.close()
+
+
 def _run_estado(
     tmp_path: Path,
     chat_id: int,

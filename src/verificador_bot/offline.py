@@ -36,6 +36,7 @@ from verificador_bot.normalize import canonical_key, token
 from verificador_bot.roster import read_entries
 from verificador_bot.state import get_state
 from verificador_bot.store import BindResult, InviteLink, Store
+from verificador_bot.ticket_views import refresh_cards
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -195,7 +196,7 @@ def _verifier_keyboard(url: str) -> InlineKeyboardMarkup:
     )
 
 
-def _format_code(code: str) -> str:
+def format_code(code: str) -> str:
     """Split an offline code in two halves separated by a hyphen.
 
     Args:
@@ -253,7 +254,7 @@ async def on_codigo(
     _LOGGER.info("offline code issued admin_id=%s", user.id)
     hours = settings.offline_code_ttl_seconds // _SECONDS_PER_HOUR
     _ = await message.reply_text(
-        f"<code>{_format_code(code)}</code>\nCaduca en {hours} h.",
+        f"<code>{format_code(code)}</code>\nCaduca en {hours} h.",
         parse_mode=ParseMode.HTML,
     )
 
@@ -377,7 +378,7 @@ async def _resolve_invite(
     """
     state = get_state(context)
     settings = state.settings
-    shown = _format_code(code)
+    shown = format_code(code)
     if len(keys) > 1:
         _log_rejected("start", user.id, "multiple_matches")
         await notify_admins(
@@ -461,12 +462,28 @@ async def handle_offline_start(
         with suppress(TelegramError):
             _ = await message.reply_text(_NETWORK_ERROR_TEXT)
         return
+    ticket = state.store.open_ticket_of(user.id)
+    cards = (
+        state.store.ticket_cards(ticket.id)
+        if ticket is not None and ticket.code == code
+        else []
+    )
     state.store.mark_code_used(code, invite.token)
+    closed = state.store.close_ticket_by_code(code)
+    if closed is not None:
+        with suppress(TelegramError):
+            await refresh_cards(
+                context.bot,
+                state.store,
+                closed,
+                "✅ Cerrado: código canjeado",
+                cards=cards,
+            )
     _LOGGER.info("offline code redeemed user_id=%s", user.id)
     await notify_admins(
         context.bot,
         settings,
-        f"✅ Código <code>{_format_code(code)}</code> canjeado por "
+        f"✅ Código <code>{format_code(code)}</code> canjeado por "
         f"{_mention(user)}",
         html=True,
     )
