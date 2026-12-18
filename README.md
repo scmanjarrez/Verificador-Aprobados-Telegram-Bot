@@ -38,7 +38,8 @@ quien deba cargarlo en la web, borrarlo cuando ya no haga falta y no versionarlo
 
 ## Método offline (justificante IPS)
 Alternativa a la web FNMT para quien no tiene certificado digital pero sí el
-justificante de inscripción IPS (PDF firmado por el sello de la AEAD). Reutiliza el
+justificante de inscripción IPS (modelo 790, PDF firmado por el sello de la AEAD,
+descargado íntegro del correo del IPS o desde ips.redsara.es). Reutiliza el
 mismo enlace personal de cada persona.
 
 Flujo en 4 pasos:
@@ -81,7 +82,8 @@ rechaza y avisa a los admins.
 
 ### Cómo usar la web
 Para el usuario final:
-1. Pedir un código a un admin (fuera del bot).
+1. Pulsar «🙋 No tengo certificado 🙋» en `/start` y describir el caso. Cuando un admin lo
+   acepte, el bot envía el código y los pasos (ver «Tickets de soporte»).
 2. Enviar `/offline CÓDIGO` al bot por privado y pulsar «➡️ Abrir verificador ⬅️». La web
    solo funciona desde ese botón (lleva el `#c=…`); abrirla a mano no sirve.
 3. Elegir el justificante PDF de inscripción IPS: el firmado, sin editar ni reescanear.
@@ -133,7 +135,7 @@ Reglas:
 | `/start` | privado | Muestra el texto de bienvenida y el botón «Verificar mi identidad», que enlaza a `verification-url` (sin botón si no está configurada). |
 | `/ayuda` | cualquier chat | Lista los comandos disponibles. |
 | `/fuente` | cualquier chat | Muestra el botón «Código fuente (GitHub)». |
-| `/estado` | privado, admins | Enlaces generados, usados y sin usar. |
+| `/estado` | privado, admins | Enlaces generados, usados y sin usar, y los casos de soporte pendientes, aceptados, rechazados y cerrados. |
 | `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). Si ya hay un enlace guardado por cada persona del listado, responde que ya están generados y no hace nada. |
 | `/codigo` | privado, admins | Genera un código offline de un solo uso (ver «Método offline»). |
 | `/tickets` | privado, admins | Muestra el resumen de casos de soporte y una tarjeta por caso abierto para aceptarlo o rechazarlo (ver «Tickets de soporte»). |
