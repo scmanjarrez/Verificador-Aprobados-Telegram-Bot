@@ -1,4 +1,5 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { sharedWorker } from "./pdf-worker.js";
 
 const MAX_DPR = 2;
 
@@ -11,10 +12,10 @@ const MAX_DPR = 2;
  * @returns {Promise<void>}
  */
 export async function renderFirstPage(bytes, canvas, { workerSrc, maxWidth = 640 } = {}) {
-  if (workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
-  }
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(bytes),
+    worker: sharedWorker(workerSrc),
+  }).promise;
   try {
     const page = await doc.getPage(1);
     const base = page.getViewport({ scale: 1 });

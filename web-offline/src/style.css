@@ -1,5 +1,106 @@
 @import "tailwindcss";
 
+/*
+ * Palette: official paper and ink. Warm paper canvas, deep teal-green ink,
+ * brass (scan light) as the single accent. Dark theme is composed on a
+ * green-black ground, not inverted.
+ */
+:root {
+  color-scheme: light dark;
+  --canvas: oklch(0.94 0.02 88);
+  --surface: oklch(0.985 0.01 88);
+  --sunken: oklch(0.95 0.018 88);
+  --ink: oklch(0.25 0.04 190);
+  --ink-soft: oklch(0.42 0.035 190);
+  --ink-faint: oklch(0.56 0.03 190);
+  --line: oklch(0.88 0.025 88);
+  --line-strong: oklch(0.78 0.03 88);
+  --brand: oklch(0.45 0.09 178);
+  --brand-hover: oklch(0.37 0.08 178);
+  --brand-fg: oklch(0.985 0.01 88);
+  --brand-tint: oklch(0.93 0.035 178);
+  --brand-line: oklch(0.8 0.06 178);
+  --gold: oklch(0.74 0.14 78);
+  --ok-bg: oklch(0.95 0.045 150);
+  --ok-fg: oklch(0.3 0.07 150);
+  --ok-line: oklch(0.72 0.1 150);
+  --ok-icon: oklch(0.5 0.12 150);
+  --err-bg: oklch(0.95 0.03 25);
+  --err-fg: oklch(0.33 0.12 25);
+  --err-line: oklch(0.7 0.13 25);
+  --err-icon: oklch(0.52 0.18 25);
+  --warn-bg: oklch(0.96 0.05 85);
+  --warn-fg: oklch(0.33 0.07 70);
+  --warn-line: oklch(0.78 0.12 80);
+  --warn-icon: oklch(0.55 0.13 70);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: oklch(0.17 0.025 190);
+    --surface: oklch(0.225 0.03 190);
+    --sunken: oklch(0.195 0.028 190);
+    --ink: oklch(0.94 0.015 88);
+    --ink-soft: oklch(0.78 0.025 100);
+    --ink-faint: oklch(0.62 0.03 190);
+    --line: oklch(0.32 0.03 190);
+    --line-strong: oklch(0.42 0.035 190);
+    --brand: oklch(0.74 0.12 175);
+    --brand-hover: oklch(0.8 0.12 175);
+    --brand-fg: oklch(0.18 0.03 190);
+    --brand-tint: oklch(0.28 0.05 178);
+    --brand-line: oklch(0.42 0.07 178);
+    --gold: oklch(0.8 0.15 82);
+    --ok-bg: oklch(0.27 0.05 150);
+    --ok-fg: oklch(0.9 0.06 150);
+    --ok-line: oklch(0.5 0.09 150);
+    --ok-icon: oklch(0.75 0.14 150);
+    --err-bg: oklch(0.27 0.06 25);
+    --err-fg: oklch(0.92 0.04 25);
+    --err-line: oklch(0.55 0.14 25);
+    --err-icon: oklch(0.72 0.15 25);
+    --warn-bg: oklch(0.28 0.05 80);
+    --warn-fg: oklch(0.92 0.06 85);
+    --warn-line: oklch(0.55 0.1 80);
+    --warn-icon: oklch(0.8 0.13 80);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-fg: var(--brand-fg);
+  --color-brand-tint: var(--brand-tint);
+  --color-brand-line: var(--brand-line);
+  --color-gold: var(--gold);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-fg: var(--ok-fg);
+  --color-ok-line: var(--ok-line);
+  --color-ok-icon: var(--ok-icon);
+  --color-err-bg: var(--err-bg);
+  --color-err-fg: var(--err-fg);
+  --color-err-line: var(--err-line);
+  --color-err-icon: var(--err-icon);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-fg: var(--warn-fg);
+  --color-warn-line: var(--warn-line);
+  --color-warn-icon: var(--warn-icon);
+}
+
+/* Browser surfaces that ship with default colors. */
+::selection {
+  background: var(--brand-tint);
+  color: var(--ink);
+}
+
 @keyframes scan {
   from {
     top: 0;
@@ -15,20 +116,47 @@
   right: 0;
   top: 0;
   height: 3px;
-  background: linear-gradient(90deg, #2563eb, #22d3ee, #2563eb);
-  box-shadow: 0 0 12px 2px rgba(34, 211, 238, 0.6);
+  background: linear-gradient(90deg, var(--gold), oklch(0.92 0.12 92), var(--gold));
+  box-shadow: 0 2px 14px 2px color-mix(in oklch, var(--gold) 55%, transparent);
   animation: scan 1.6s ease-in-out infinite alternate;
 }
 
 .scan-grid {
   background-image:
-    repeating-linear-gradient(0deg, rgba(34, 211, 238, 0.08) 0 1px, transparent 1px 16px),
-    repeating-linear-gradient(90deg, rgba(34, 211, 238, 0.08) 0 1px, transparent 1px 16px);
+    repeating-linear-gradient(0deg, color-mix(in oklch, var(--gold) 16%, transparent) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(90deg, color-mix(in oklch, var(--gold) 16%, transparent) 0 1px, transparent 1px 16px);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .scan-bar {
     animation: none;
     top: 50%;
+  }
+}
+
+/* The file input is visually hidden; show its keyboard focus on the label buttons. */
+main:has(#file:focus-visible) label[for="file"] {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Page padding that also clears notches and home indicators (viewport-fit=cover). */
+.page-pad {
+  --pad: 0.75rem;
+  padding-top: max(var(--pad), env(safe-area-inset-top));
+  padding-right: max(var(--pad), env(safe-area-inset-right));
+  padding-bottom: max(var(--pad), env(safe-area-inset-bottom));
+  padding-left: max(var(--pad), env(safe-area-inset-left));
+}
+
+@media (min-width: 40rem) {
+  .page-pad {
+    --pad: 1.5rem;
+  }
+}
+
+@media (min-width: 64rem) {
+  .page-pad {
+    --pad: 2rem;
   }
 }

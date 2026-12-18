@@ -1,4 +1,5 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { sharedWorker } from "./pdf-worker.js";
 import { digitsFromNif } from "./canonical.js";
 
 const LABEL_X_TOL = 60;
@@ -46,10 +47,10 @@ function labelKey(text) {
  * @returns {Promise<Array<{str: string, x: number, y: number}>>}
  */
 export async function extractItems(bytes, { workerSrc } = {}) {
-  if (workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
-  }
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(bytes),
+    worker: sharedWorker(workerSrc),
+  }).promise;
   try {
     const page = await doc.getPage(1);
     const content = await page.getTextContent();
