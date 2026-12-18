@@ -1,1 +1,34 @@
 @import "tailwindcss";
+
+@keyframes scan {
+  from {
+    top: 0;
+  }
+  to {
+    top: calc(100% - 3px);
+  }
+}
+
+.scan-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #2563eb, #22d3ee, #2563eb);
+  box-shadow: 0 0 12px 2px rgba(34, 211, 238, 0.6);
+  animation: scan 1.6s ease-in-out infinite alternate;
+}
+
+.scan-grid {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(34, 211, 238, 0.08) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(90deg, rgba(34, 211, 238, 0.08) 0 1px, transparent 1px 16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-bar {
+    animation: none;
+    top: 50%;
+  }
+}

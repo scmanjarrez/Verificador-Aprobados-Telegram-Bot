@@ -1,11 +1,12 @@
 <script setup>
-import { ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import cfg from "../public/config.json";
 import raiz from "../public/certs/ac-raiz-fnmt-rcm.cer";
 import acrep from "../public/certs/ac-representacion.cer";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { canonicalKey } from "./canonical.js";
 import { extractItems, parseFields } from "./pdf-fields.js";
+import { renderFirstPage } from "./pdf-preview.js";
 import { verifySignedPdf } from "./pdf-signature.js";
 import { normalizeCode, offlineHash, offlineMac, telegramLink } from "./token.js";
 
@@ -45,11 +46,46 @@ function readCodeFromHash() {
 
 const code = readCodeFromHash();
 
+const CHECK_MIN_MS = 2200;
+const STEPS = ["Leyendo PDF…", "Comprobando firma…", "Extrayendo campos…", "Calculando huella…"];
+
 const fileInput = ref(null);
+const fileName = ref("");
+const previewCanvas = ref(null);
 const statusMsg = ref(code ? "" : NO_CODE_MSG);
 // nocode | idle | checking | error | ok
 const phase = ref(code ? "idle" : "nocode");
 const telegramHref = ref("");
+const stepMsg = ref("");
+let stepTimer = null;
+
+const showPreview = computed(() => ["checking", "ok", "error"].includes(phase.value));
+const previewRing = computed(() => {
+  if (phase.value === "ok") {
+    return "ring-green-600";
+  }
+  if (phase.value === "error") {
+    return "ring-red-600";
+  }
+  return "ring-slate-300 dark:ring-slate-700";
+});
+
+function startSteps() {
+  let i = 0;
+  stepMsg.value = STEPS[0];
+  stepTimer = setInterval(() => {
+    i = Math.min(i + 1, STEPS.length - 1);
+    stepMsg.value = STEPS[i];
+  }, CHECK_MIN_MS / STEPS.length);
+}
+
+function stopSteps() {
+  clearInterval(stepTimer);
+  stepTimer = null;
+  stepMsg.value = "";
+}
+
+onBeforeUnmount(stopSteps);
 
 function readBytes(file) {
   return new Promise((resolve, reject) => {
@@ -63,12 +99,10 @@ function readBytes(file) {
 /**
  * Runs the full offline check on one PDF.
  * Only returns the link parameters; name and NIF never leave this function.
- * @param {File} file
+ * @param {Uint8Array} bytes
  * @returns {Promise<{ok: true, h: string, mac: string} | {ok: false, reason: string}>}
  */
-async function checkFile(file) {
-  const bytes = new Uint8Array(await readBytes(file));
-
+async function checkFile(bytes) {
   const signature = await verifySignedPdf(bytes, {
     roots: [raiz],
     intermediates: [acrep],
@@ -104,12 +138,22 @@ async function onFileChange(event) {
     return;
   }
 
+  fileName.value = file.name;
   hideResult();
   phase.value = "checking";
   statusMsg.value = "Verificando el PDF...";
+  startSteps();
 
   try {
-    const outcome = await checkFile(file);
+    const bytes = new Uint8Array(await readBytes(file));
+    // Preview is best effort: a render failure must not block verification.
+    renderFirstPage(bytes.slice(), previewCanvas.value, { workerSrc: workerUrl }).catch(() => {});
+
+    const [outcome] = await Promise.all([
+      checkFile(bytes),
+      new Promise((resolve) => setTimeout(resolve, CHECK_MIN_MS)),
+    ]);
+    stopSteps();
     if (!outcome.ok) {
       fail(REASONS[outcome.reason] ?? DEFAULT_ERROR);
       return;
@@ -119,15 +163,21 @@ async function onFileChange(event) {
     telegramHref.value = telegramLink(cfg.botUsername, outcome.h, outcome.mac);
     phase.value = "ok";
   } catch {
+    stopSteps();
     fail(DEFAULT_ERROR);
   }
 }
 
 function onRetry() {
+  stopSteps();
+  if (previewCanvas.value) {
+    previewCanvas.value.width = 0;
+  }
   if (fileInput.value) {
     fileInput.value.value = "";
     fileInput.value.focus();
   }
+  fileName.value = "";
   hideResult();
   statusMsg.value = "";
   phase.value = "idle";
@@ -139,32 +189,93 @@ function onRetry() {
     class="flex min-h-dvh items-center justify-center bg-slate-100 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
   >
     <section
-      class="w-full max-w-md rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-8 dark:bg-slate-900 dark:ring-slate-800"
+      class="w-full max-w-xl rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-8 dark:bg-slate-900 dark:ring-slate-800"
       aria-labelledby="app-title"
     >
       <h1 id="app-title" class="text-xl font-semibold">Verificador offline</h1>
 
-      <p class="mt-3 text-slate-700 dark:text-slate-300">
-        Selecciona tu justificante en PDF. El PDF no sale de tu navegador: se procesa aquí mismo y no se envía a ningún servidor.
-      </p>
-      <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">
-        Abre esta página desde el botón que te dio el bot (necesita el código en la URL).
-      </p>
-
       <div class="mt-6">
-        <label for="file" class="block text-sm font-medium text-slate-800 dark:text-slate-200">
-          Justificante (PDF)
-        </label>
-        <input
-          id="file"
-          ref="fileInput"
-          type="file"
-          accept="application/pdf"
-          :disabled="!code"
-          class="mt-2 block w-full text-sm text-slate-700 file:mr-4 file:rounded-md file:border file:border-slate-400 file:bg-slate-100 file:px-4 file:py-2 file:font-medium file:text-slate-900 hover:file:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-50 dark:text-slate-300 dark:file:border-slate-600 dark:file:bg-slate-800 dark:file:text-slate-100 dark:hover:file:bg-slate-700 dark:focus-visible:outline-blue-400"
-          @change="onFileChange"
-        />
+        <h2 class="text-lg font-semibold">Tus datos no salen de tu navegador</h2>
+        <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">Así se verifica tu justificante, paso a paso:</p>
+
+        <ol role="list" class="mt-4 list-none space-y-4 text-sm text-slate-700 dark:text-slate-300">
+          <li class="flex gap-3">
+            <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white dark:bg-blue-600">1</span>
+            <p class="pt-0.5">El PDF se lee en tu navegador. <strong class="font-semibold text-slate-900 dark:text-slate-100">No se sube</strong> y la página no tiene permiso de red.</p>
+          </li>
+          <li class="flex gap-3">
+            <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white dark:bg-blue-600">2</span>
+            <p class="pt-0.5">Se comprueba la <strong class="font-semibold text-slate-900 dark:text-slate-100">firma electrónica de la FNMT</strong>: que el documento no fue modificado y que lo emitió la entidad esperada.</p>
+          </li>
+          <li class="flex gap-3">
+            <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white dark:bg-blue-600">3</span>
+            <p class="pt-0.5">Se leen localmente <strong class="font-semibold text-slate-900 dark:text-slate-100">solo los campos necesarios</strong>: NIF/NIE, nombre, cuerpo, forma de acceso y año.</p>
+          </li>
+          <li class="flex gap-3">
+            <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white dark:bg-blue-600">4</span>
+            <p class="pt-0.5">Con ellos se calcula una <strong class="font-semibold text-slate-900 dark:text-slate-100">huella irreversible</strong> (hash) y un código de autenticación ligado a tu código de un solo uso. Nombre y NIF no se guardan ni se envían.</p>
+          </li>
+          <li class="flex gap-3">
+            <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-semibold text-white dark:bg-blue-600">5</span>
+            <p class="pt-0.5">Al pulsar «Volver a Telegram» <strong class="font-semibold text-slate-900 dark:text-slate-100">solo viajan la huella y el código de autenticación</strong> al bot. Nunca el PDF ni tus datos.</p>
+          </li>
+        </ol>
+
+        <p class="mt-5 rounded-md bg-blue-50 p-3 text-sm text-blue-950 ring-1 ring-blue-200 dark:bg-blue-950 dark:text-blue-100 dark:ring-blue-800">
+          Puedes comprobarlo: <a href="https://github.com/scmanjarrez/Verificador-Aprobados-Telegram-Bot/tree/master/web-offline" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 dark:focus-visible:outline-blue-400">el código es abierto</a> y puedes desconectarte de internet antes de elegir el PDF.
+        </p>
       </div>
+
+      <div class="mt-8 border-t border-slate-200 pt-8 dark:border-slate-800">
+        <h2 class="text-lg font-semibold">Cargar tu justificante</h2>
+        <p v-if="!code" class="mt-2 text-sm text-slate-600 dark:text-slate-400">
+          Abre esta página desde el botón que te dio el bot (necesita el código en la URL).
+        </p>
+
+        <div class="mt-4 flex flex-wrap items-center gap-3">
+          <input
+            id="file"
+            ref="fileInput"
+            type="file"
+            accept="application/pdf"
+            :disabled="!code"
+            class="peer sr-only"
+            @change="onFileChange"
+          />
+          <label
+            for="file"
+            :aria-disabled="code ? 'false' : 'true'"
+            :class="code ? 'cursor-pointer bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500' : 'cursor-not-allowed bg-slate-400 text-white opacity-60 dark:bg-slate-700'"
+            class="inline-flex items-center rounded-md px-5 py-3 text-base font-semibold peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-700 dark:peer-focus-visible:outline-blue-400"
+          >
+            Cargar PDF
+          </label>
+          <span class="min-w-0 truncate text-sm text-slate-700 dark:text-slate-300">
+            {{ fileName || "Ningún archivo seleccionado" }}
+          </span>
+        </div>
+
+      <div
+        v-show="showPreview"
+        class="relative mt-4 overflow-hidden rounded-md bg-slate-200 ring-1 dark:bg-slate-800"
+        :class="previewRing"
+      >
+        <canvas
+          ref="previewCanvas"
+          class="block w-full h-auto"
+          aria-label="Vista previa del justificante (solo en tu dispositivo)"
+        ></canvas>
+        <div v-if="phase === 'checking'" class="absolute inset-0" aria-hidden="true">
+          <div class="scan-grid absolute inset-0"></div>
+          <div class="scan-bar"></div>
+        </div>
+      </div>
+      <p
+        v-if="phase === 'checking'"
+        class="mt-2 text-sm text-slate-700 dark:text-slate-300"
+      >
+        {{ stepMsg }}
+      </p>
 
       <p
         id="status"
@@ -208,9 +319,7 @@ function onRetry() {
         </button>
       </div>
 
-      <p class="mt-6 text-xs text-slate-600 dark:text-slate-400">
-        El PDF no sale de tu navegador.
-      </p>
+      </div>
     </section>
   </main>
 </template>
