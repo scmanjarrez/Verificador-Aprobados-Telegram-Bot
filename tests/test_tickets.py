@@ -40,6 +40,8 @@ _PEPPER: str = "p" * 16
 _CODE_KEY: str = "k" * 32
 _TTL: int = 86400
 _CARD_MESSAGE_ID: int = 77
+_OTHER_ADMIN_ID: int = 222
+_OTHER_CARD_ID: int = 88
 _NEW_TICKET_TEXT: str = "No tengo el certificado"
 _TOO_LONG: int = 1001
 _CARD_COUNT: int = 2
@@ -47,11 +49,15 @@ _HANDLER_COUNT: int = 5
 _AWAITING: str = "awaiting_ticket"
 
 
-def _settings(web_url: str = "https://web.test") -> Settings:
+def _settings(
+    web_url: str = "https://web.test",
+    admin_ids: tuple[int, ...] = (_ADMIN_ID,),
+) -> Settings:
     """Build settings with the offline method enabled or disabled.
 
     Args:
         web_url: URL of the offline web, empty to disable the method.
+        admin_ids: Telegram identifiers of the admins.
 
     Returns:
         The application settings used by the ticket tests.
@@ -59,7 +65,7 @@ def _settings(web_url: str = "https://web.test") -> Settings:
     return Settings(
         bot_token=_BOT_ID,
         group_id=_GROUP_ID,
-        admin_ids=(_ADMIN_ID,),
+        admin_ids=admin_ids,
         convocatoria="Convocatoria 2026",
         pepper=_PEPPER,
         roster_path=Path("roster.txt"),
@@ -98,6 +104,7 @@ def _context(
     store: Store,
     bot: AsyncMock,
     web_url: str = "https://web.test",
+    admin_ids: tuple[int, ...] = (_ADMIN_ID,),
 ) -> ContextTypes.DEFAULT_TYPE:
     """Build a callback context holding the state and a bot mock.
 
@@ -105,13 +112,14 @@ def _context(
         store: SQLite store used by the handlers under test.
         bot: Bot mock used by the handlers under test.
         web_url: URL of the offline web, empty to disable the method.
+        admin_ids: Telegram identifiers of the admins.
 
     Returns:
         A callback context whose bot data holds the application state.
     """
     context = MagicMock()
     context.bot_data = {
-        "state": AppState(settings=_settings(web_url), store=store),
+        "state": AppState(settings=_settings(web_url, admin_ids), store=store),
     }
     context.bot = bot
     context.user_data = {}
@@ -291,8 +299,8 @@ def test_text_without_marker_opens_nothing() -> None:
     asyncio.run(run())
 
 
-def test_marked_text_creates_ticket_without_notifying_admins() -> None:
-    """The text after the button press opens the ticket, no admin push."""
+def test_marked_text_creates_ticket_and_notifies_admins() -> None:
+    """The text after the button press opens the ticket and pushes a card."""
 
     async def run() -> None:
         store = Store(":memory:")
@@ -305,7 +313,62 @@ def test_marked_text_creates_ticket_without_notifying_admins() -> None:
         assert ticket is not None
         assert ticket.text == _NEW_TICKET_TEXT
         assert _AWAITING not in _user_data(context)
-        assert _sent_texts(bot, _ADMIN_ID) == []
+        cards = _sent_texts(bot, _ADMIN_ID)
+        assert len(cards) == 1
+        assert _NEW_TICKET_TEXT in cards[0]
+        assert len(store.ticket_cards(ticket.id)) == 1
+
+    asyncio.run(run())
+
+
+def test_new_ticket_notifies_every_admin_despite_failures() -> None:
+    """A blocked admin does not stop the cards of the other admins."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        bot = _bot(failing_chat=_OTHER_ADMIN_ID)
+        context = _context(
+            store,
+            bot,
+            admin_ids=(_OTHER_ADMIN_ID, _ADMIN_ID),
+        )
+        _user_data(context)[_AWAITING] = True
+        await on_ticket_text(_update(_USER_ID, _NEW_TICKET_TEXT), context)
+        ticket = store.open_ticket_of(_USER_ID)
+        assert ticket is not None
+        assert len(_sent_texts(bot, _ADMIN_ID)) == 1
+        assert [card[0] for card in store.ticket_cards(ticket.id)] == [
+            _ADMIN_ID,
+        ]
+
+    asyncio.run(run())
+
+
+def test_decision_deletes_cards_of_other_admins() -> None:
+    """Deciding keeps the card of the admin and deletes the others."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        store.add_ticket_card(_ADMIN_ID, _CARD_MESSAGE_ID, ticket_id)
+        store.add_ticket_card(_OTHER_ADMIN_ID, _OTHER_CARD_ID, ticket_id)
+        bot = _bot()
+        context = _context(
+            store,
+            bot,
+            admin_ids=(_ADMIN_ID, _OTHER_ADMIN_ID),
+        )
+        update = _callback(_ADMIN_ID, f"tk:r:{ticket_id}")
+        await on_ticket_decision(update, context)
+        delete = cast("AsyncMock", bot.delete_message)
+        delete.assert_awaited_once_with(
+            chat_id=_OTHER_ADMIN_ID,
+            message_id=_OTHER_CARD_ID,
+        )
+        edit = cast("AsyncMock", bot.edit_message_text)
+        assert edit.call_count == 1
+        assert edit.call_args.kwargs["chat_id"] == _ADMIN_ID
+        assert store.ticket_cards(ticket_id) == []
 
     asyncio.run(run())
 

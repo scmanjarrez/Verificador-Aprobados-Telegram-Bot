@@ -624,6 +624,19 @@ class Store:
         )
         self._conn.commit()
 
+    def remove_ticket_card(self, admin_id: int, message_id: int) -> None:
+        """Forget an admin message that showed a ticket card.
+
+        Args:
+            admin_id: Telegram identifier of the admin chat.
+            message_id: Identifier of the card message in that chat.
+        """
+        _ = self._conn.execute(
+            "DELETE FROM ticket_cards WHERE admin_id = ? AND message_id = ?",
+            (admin_id, message_id),
+        )
+        self._conn.commit()
+
     def ticket_cards(self, ticket_id: int) -> list[tuple[int, int]]:
         """Return the admin cards shown for a ticket.
 

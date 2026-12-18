@@ -1,10 +1,12 @@
 """Render support ticket cards, keyboards and fixed texts.
 
 Pure builders for the messages of the ticket flow, plus the async helpers
-that send a card to one admin and refresh the cards already shown.
+that send a card to the admins and refresh or drop the cards shown.
 """
 
 import html
+import logging
+from collections.abc import Sequence
 from contextlib import suppress
 
 from telegram import (
@@ -18,6 +20,8 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 
 from verificador_bot.store import Store, Ticket, TicketStatus
+
+_LOGGER: logging.Logger = logging.getLogger(__name__)
 
 TICKET_NEW_DATA = "tk:new"
 _ACCEPT_PREFIX = "tk:a:"
@@ -229,6 +233,70 @@ async def send_card(
         reply_markup=card_keyboard(ticket),
     )
     store.add_ticket_card(admin_id, message.message_id, ticket.id)
+
+
+async def notify_new_ticket(
+    bot: Bot,
+    store: Store,
+    admin_ids: Sequence[int],
+    ticket: Ticket,
+    user_label: str,
+) -> None:
+    """Send the card of a new ticket to every admin.
+
+    A failure for one admin, such as one who never started the bot, is
+    logged and does not stop the rest.
+
+    Args:
+        bot: Telegram bot used to send the messages.
+        store: Store where the cards are registered.
+        admin_ids: Telegram identifiers of the admins to notify.
+        ticket: Newly opened ticket.
+        user_label: Already escaped HTML label of the user.
+    """
+    for admin_id in admin_ids:
+        try:
+            await send_card(bot, store, admin_id, ticket, user_label)
+        except TelegramError:
+            _LOGGER.warning("ticket card failed user_id=%s", admin_id)
+
+
+async def drop_cards(
+    bot: Bot,
+    store: Store,
+    ticket: Ticket,
+    footer: str,
+    cards: list[tuple[int, int]],
+) -> None:
+    """Delete cards of a ticket, or neutralise those that cannot be deleted.
+
+    Args:
+        bot: Telegram bot used to delete or edit the messages.
+        store: Store where the cards are forgotten.
+        ticket: Ticket with its current state.
+        footer: Already escaped HTML line used if a card cannot be deleted.
+        cards: Pairs of admin and message identifiers to drop.
+    """
+    user_label = (
+        f'<a href="tg://user?id={ticket.user_id}">usuario {ticket.user_id}</a>'
+    )
+    text = card_text(ticket, user_label, footer)
+    for admin_id, message_id in cards:
+        try:
+            _ = await bot.delete_message(
+                chat_id=admin_id,
+                message_id=message_id,
+            )
+        except TelegramError:
+            with suppress(TelegramError):
+                _ = await bot.edit_message_text(
+                    chat_id=admin_id,
+                    message_id=message_id,
+                    text=text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=None,
+                )
+        store.remove_ticket_card(admin_id, message_id)
 
 
 async def refresh_cards(

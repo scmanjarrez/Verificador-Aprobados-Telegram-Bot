@@ -106,24 +106,28 @@ del bot. Solo está activo si `offline-settings.web-url` está configurada.
 
 Flujo:
 1. El usuario pulsa «🙋 No tengo certificado 🙋» en `/start` y escribe su
-   descripción en un único mensaje de texto (sin DNI ni PDF). Abrir el caso no avisa
-   a ningún admin.
-2. El admin ve los casos abiertos con `/tickets` (en su teclado aparece como botón)
-   y elige:
+   descripción en un único mensaje de texto (sin DNI ni PDF). El bot envía a todos
+   los admins una tarjeta del caso con los botones de decisión.
+2. Un admin decide desde su tarjeta (o desde `/tickets`, que en su teclado aparece
+   como botón) y elige:
    - **✅ Aceptar y generar código**: el bot genera el código, lo ata a la cuenta
      del usuario y le envía los pasos con el botón `/offline CÓDIGO`. El admin recibe
      confirmación con el código por si hay que entregarlo por otra vía.
    - **❌ Rechazar**: el usuario recibe un aviso fijo y no puede abrir otro caso
      durante 24 horas.
-3. Al canjear el código con `/offline`, el caso se cierra solo.
+3. En cuanto un admin decide, el bot **borra la tarjeta de los demás admins**, así
+   solo quedan avisos de casos sin asignar. Al admin que decidió le queda su tarjeta
+   marcada como aceptada o rechazada.
+4. Al canjear el código con `/offline`, el caso se cierra solo.
 
 Reglas:
 - Un caso abierto por usuario. Mientras esté abierto, el resto de mensajes del usuario
   no se guardan. Tras cerrarse (ya tiene su enlace) no puede abrir otro.
 - Texto de hasta 1000 caracteres. Las fotos, documentos u otros adjuntos no se aceptan.
 - No hay conversación admin-usuario: los avisos al usuario son fijos.
-- Un admin ve la lista con `/tickets` y solo recibe las tarjetas de los casos que pide;
-  si el usuario escribe después, hay que volver a pedir `/tickets`.
+- Los admins que nunca pulsaron `/start` al bot no pueden recibir tarjetas (se registra
+  el fallo y se sigue con el resto). `/tickets` reenvía las tarjetas de los casos que
+  siguen abiertos.
 - Los códigos de casos aceptados caducan como cualquier código offline. Si caducan
   antes de canjearse, el admin lo ve marcado en `/tickets` y puede usar `/codigo`
   para entregar otro por fuera del bot.
@@ -158,8 +162,9 @@ con volver a enviar `/enlaces`. El progreso se informa cada 50 enlaces.
   datos, con permisos 0600. No se envía por Telegram. Borrarlo cuando ya no haga falta.
 - El texto que el usuario escribe en un caso de soporte se guarda en la base solo
   mientras el caso está abierto. Al cerrarlo (canje) o rechazarlo se borra. Quedan
-  solo metadatos (id, usuario, estado, fechas, admin y código). Abrir un caso no
-  avisa a los admins.
+  solo metadatos (id, usuario, estado, fechas, admin y código). La tarjeta que reciben
+  los admins incluye el texto del caso; se borra del chat de los demás admins al
+  decidir.
 - No se registran en logs los enlaces ni los datos de las personas.
 
 ## Configuración

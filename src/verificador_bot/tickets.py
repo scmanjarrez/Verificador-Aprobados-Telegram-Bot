@@ -2,7 +2,9 @@
 
 A user opens a ticket from the /start keyboard and describes the case in
 one text message. Admins accept it, which issues an offline code for the
-user, or reject it. Admins list the open tickets with the /tickets command.
+user, or reject it. Every admin gets the card of a new ticket; once one
+admin decides, the cards of the others are deleted. Admins can also list
+the open tickets with the /tickets command.
 """
 
 import html
@@ -41,6 +43,8 @@ from verificador_bot.ticket_views import (
     TOO_LONG_TEXT,
     admin_send_failed_text,
     admin_sent_text,
+    drop_cards,
+    notify_new_ticket,
     offline_keyboard,
     open_ticket_text,
     received_text,
@@ -161,7 +165,7 @@ def _intake_reply(
     store: Store,
     user_id: int,
     text: str,
-) -> str | None:
+) -> tuple[str | None, Ticket | None]:
     """Open a ticket from a user text and return the reply to send.
 
     Args:
@@ -171,25 +175,26 @@ def _intake_reply(
         text: Text message sent by the user.
 
     Returns:
-        The text to reply with, or None when nothing must be answered.
+        The text to reply with, or None when nothing must be answered,
+        and the ticket when this call opened a new one.
     """
     reply = _open_reply(store, user_id)
     if reply is not None:
         _disarm(context)
-        return reply
+        return reply, None
     if not _awaiting(context):
-        return NO_TICKET_TEXT
+        return NO_TICKET_TEXT, None
     if len(text) > _MAX_TEXT_LENGTH:
-        return TOO_LONG_TEXT
+        return TOO_LONG_TEXT, None
     _disarm(context)
     refusal = _refusal_for_new(store, user_id)
     if refusal is not None:
-        return refusal
+        return refusal, None
     ticket = store.create_ticket(user_id, text)
     if ticket is None:
-        return _open_reply(store, user_id)
+        return _open_reply(store, user_id), None
     _LOGGER.info("ticket opened ticket_id=%s", ticket.id)
-    return received_text(ticket.id)
+    return received_text(ticket.id), ticket
 
 
 async def on_ticket_new(
@@ -255,9 +260,18 @@ async def on_ticket_text(
     text = message.text
     if text is None:
         return
-    reply = _intake_reply(context, state.store, user.id, text)
+    reply, ticket = _intake_reply(context, state.store, user.id, text)
     if reply is not None:
         _ = await message.reply_text(reply)
+    if ticket is not None:
+        label = await _user_label(context.bot, user.id)
+        await notify_new_ticket(
+            context.bot,
+            state.store,
+            settings.admin_ids,
+            ticket,
+            label,
+        )
 
 
 async def on_ticket_other(
@@ -355,11 +369,12 @@ async def _accept(
     )
     accepted = store.get_ticket(ticket_id)
     if accepted is not None:
-        await refresh_cards(
-            context.bot,
-            store,
+        await _settle_cards(
+            context,
             accepted,
             f"✅ Aceptado por {_mention(admin.id, admin.first_name)}",
+            store.ticket_cards(ticket_id),
+            admin.id,
         )
 
 
@@ -400,13 +415,37 @@ async def _reject(
         )
     rejected = store.get_ticket(ticket_id)
     if rejected is not None:
-        await refresh_cards(
-            context.bot,
-            store,
+        await _settle_cards(
+            context,
             rejected,
             f"❌ Rechazado por {_mention(admin.id, admin.first_name)}",
-            cards=cards,
+            cards,
+            admin.id,
         )
+
+
+async def _settle_cards(
+    context: ContextTypes.DEFAULT_TYPE,
+    ticket: Ticket,
+    footer: str,
+    cards: list[tuple[int, int]],
+    admin_id: int,
+) -> None:
+    """Keep the card of the deciding admin and delete the other cards.
+
+    Args:
+        context: Callback context giving the bot and the store.
+        ticket: Ticket with its decided state.
+        footer: Already escaped HTML line shown at the end of the card.
+        cards: Pairs of admin and message identifiers shown for the ticket.
+        admin_id: Telegram identifier of the admin who decided.
+    """
+    bot = context.bot
+    store = get_state(context).store
+    mine = [card for card in cards if card[0] == admin_id]
+    others = [card for card in cards if card[0] != admin_id]
+    await refresh_cards(bot, store, ticket, footer, cards=mine)
+    await drop_cards(bot, store, ticket, footer, others)
 
 
 def _parse_decision(data: object) -> tuple[str, int] | None:
