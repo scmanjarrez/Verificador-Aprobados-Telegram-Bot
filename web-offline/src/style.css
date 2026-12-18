@@ -12,7 +12,6 @@
   --sunken: oklch(0.95 0.018 88);
   --ink: oklch(0.25 0.04 190);
   --ink-soft: oklch(0.42 0.035 190);
-  --ink-faint: oklch(0.56 0.03 190);
   --line: oklch(0.88 0.025 88);
   --line-strong: oklch(0.78 0.03 88);
   --brand: oklch(0.45 0.09 178);
@@ -42,7 +41,6 @@
     --sunken: oklch(0.195 0.028 190);
     --ink: oklch(0.94 0.015 88);
     --ink-soft: oklch(0.78 0.025 100);
-    --ink-faint: oklch(0.62 0.03 190);
     --line: oklch(0.32 0.03 190);
     --line-strong: oklch(0.42 0.035 190);
     --brand: oklch(0.74 0.12 175);
@@ -72,7 +70,6 @@
   --color-sunken: var(--sunken);
   --color-ink: var(--ink);
   --color-ink-soft: var(--ink-soft);
-  --color-ink-faint: var(--ink-faint);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-brand: var(--brand);
@@ -134,10 +131,49 @@
   }
 }
 
-/* The file input is visually hidden; show its keyboard focus on the label buttons. */
-main:has(#file:focus-visible) label[for="file"] {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+/* Success: the seal is stamped, then the tick is drawn. Runs once. */
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: scale(1.35) rotate(-10deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.seal {
+  animation: stamp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.seal-tick {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 360ms cubic-bezier(0.16, 1, 0.3, 1) 260ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seal {
+    animation: none;
+  }
+  .seal-tick {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+/* A white page glares on the dark ground; seat it without altering the document. */
+@media (prefers-color-scheme: dark) {
+  .preview-canvas {
+    filter: brightness(0.88);
+  }
 }
 
 /* Page padding that also clears notches and home indicators (viewport-fit=cover). */

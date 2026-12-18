@@ -47,21 +47,37 @@ const HELP = {
   too_big: "Un justificante de ips.redsara.es pesa unos pocos KB. Comprueba que has elegido el archivo correcto.",
 };
 
+// issue: "missing" (no code in the URL) | "invalid" (code present but malformed).
 function readCodeFromHash() {
   const match = location.hash.match(/c=([^&]+)/);
   if (!match) {
-    return null;
+    return { code: null, issue: "missing" };
   }
   try {
-    return normalizeCode(decodeURIComponent(match[1]));
+    const parsed = normalizeCode(decodeURIComponent(match[1]));
+    return { code: parsed, issue: parsed ? null : "invalid" };
   } catch {
-    return null;
+    return { code: null, issue: "invalid" };
   }
 }
 
-const code = readCodeFromHash();
+const { code, issue: codeIssue } = readCodeFromHash();
+
+const NO_CODE =
+  codeIssue === "invalid"
+    ? {
+        title: "El enlace está incompleto o no es válido.",
+        help: "Vuelve al bot en Telegram y pide uno nuevo con /start.",
+      }
+    : {
+        title: NO_CODE_MSG,
+        help: "Sin el código de un solo uso del enlace no se puede enlazar el resultado con tu chat.",
+      };
 
 const CHECK_MIN_MS = 2200;
+// A retry already knows the drill: keep a brief beat, not the full scan.
+const RETRY_MIN_MS = 700;
+let checks = 0;
 const STEPS = ["Leyendo PDF…", "Comprobando firma…", "Extrayendo campos…", "Calculando huella…"];
 
 const fileInput = ref(null);
@@ -78,11 +94,13 @@ const dragging = ref(false);
 const phase = ref(code ? "idle" : "nocode");
 const telegramHref = ref("");
 const stepMsg = ref("");
+const handedOff = ref(false);
+const telegramBtn = ref(null);
 // Mobile tab: "info" (instructions) | "pdf" (upload + preview). Desktop shows both.
 const tab = ref("info");
 let stepTimer = null;
 
-const tabOn = "bg-surface text-ink shadow-sm";
+const tabOn = "bg-surface text-ink shadow-sm ring-1 ring-brand";
 const tabOff = "text-ink-soft hover:text-ink";
 const btnOn = "cursor-pointer border border-transparent bg-brand text-brand-fg hover:bg-brand-hover";
 
@@ -91,7 +109,7 @@ const errorMsg = computed(() => REASONS[errorKey.value] ?? DEFAULT_ERROR);
 const errorHelp = computed(() => HELP[errorKey.value] ?? HELP_DEFAULT);
 const busy = computed(() => phase.value === "checking");
 const tabBadge = computed(() => {
-  if (phase.value === "checking") return { cls: "bg-brand animate-pulse", label: "verificando" };
+  if (phase.value === "checking") return { cls: "bg-brand animate-pulse motion-reduce:animate-none", label: "verificando" };
   if (phase.value === "ok") return { cls: "bg-ok-icon", label: "verificado" };
   if (phase.value === "error") return { cls: "bg-err-icon", label: "con error" };
   return null;
@@ -106,13 +124,13 @@ const previewRing = computed(() => {
   return "ring-line-strong";
 });
 
-function startSteps() {
+function startSteps(totalMs) {
   let i = 0;
   stepMsg.value = STEPS[0];
   stepTimer = setInterval(() => {
     i = Math.min(i + 1, STEPS.length - 1);
     stepMsg.value = STEPS[i];
-  }, CHECK_MIN_MS / STEPS.length);
+  }, totalMs / STEPS.length);
 }
 
 function stopSteps() {
@@ -176,6 +194,7 @@ async function checkFile(bytes) {
 
 function hideResult() {
   telegramHref.value = "";
+  handedOff.value = false;
 }
 
 function fail(reason) {
@@ -229,10 +248,11 @@ async function processFile(file) {
     );
 
     // Scan effect and its minimum duration start once the PDF is on screen.
-    startSteps();
+    const minMs = checks++ === 0 ? CHECK_MIN_MS : RETRY_MIN_MS;
+    startSteps(minMs);
     const [outcome] = await Promise.all([
       check,
-      new Promise((resolve) => setTimeout(resolve, CHECK_MIN_MS)),
+      new Promise((resolve) => setTimeout(resolve, minMs)),
     ]);
     stopSteps();
     if (!outcome.ok) {
@@ -240,9 +260,12 @@ async function processFile(file) {
       return;
     }
 
-    statusMsg.value = "";
+    statusMsg.value = "Justificante verificado. Ya puedes volver a Telegram.";
     telegramHref.value = telegramLink(cfg.botUsername, outcome.h, outcome.mac);
     phase.value = "ok";
+    // Keyboard and screen-reader users land on the next action.
+    await nextTick();
+    telegramBtn.value?.focus();
   } catch {
     stopSteps();
     fail("");
@@ -267,22 +290,9 @@ function onDrop(event) {
   processFile(event.dataTransfer?.files?.[0]);
 }
 
-function onRetry() {
-  stopSteps();
-  if (previewCanvas.value) {
-    previewCanvas.value.width = 0;
-  }
-  hasPreview.value = false;
-  previewFailed.value = false;
-  previewReady.value = false;
-  fileName.value = "";
-  hideResult();
-  statusMsg.value = "";
-  errorKey.value = "";
-  phase.value = "idle";
-  if (fileInput.value) {
-    fileInput.value.click();
-  }
+// Opens the picker straight away; the current result stays if the dialog is cancelled.
+function pickAnother() {
+  fileInput.value?.click();
 }
 
 function onTabKey(event) {
@@ -342,7 +352,7 @@ function onTabKey(event) {
           class="inline-flex items-center justify-center gap-2 min-h-11 rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           @click="tab = 'pdf'"
         >
-          Tu justificante
+          Verificar PDF
           <template v-if="tabBadge">
             <span aria-hidden="true" class="h-2 w-2 rounded-full" :class="tabBadge.cls"></span>
             <span class="sr-only">{{ tabBadge.label }}</span>
@@ -371,7 +381,7 @@ function onTabKey(event) {
           </li>
           <li class="flex gap-3">
             <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-brand-fg">3</span>
-            <p class="pt-0.5">Se comprueba la <strong class="font-semibold text-ink">firma electrónica de la FNMT</strong>: que el documento no fue modificado y que lo emitió la entidad esperada.</p>
+            <p class="pt-0.5">Se comprueba la <strong class="font-semibold text-ink">firma electrónica de la FNMT</strong> (Fábrica Nacional de Moneda y Timbre): que el documento no fue modificado y que lo emitió la entidad esperada.</p>
           </li>
           <li class="flex gap-3">
             <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-brand-fg">4</span>
@@ -379,7 +389,7 @@ function onTabKey(event) {
           </li>
           <li class="flex gap-3">
             <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-brand-fg">5</span>
-            <p class="pt-0.5">Con ellos se calcula una <strong class="font-semibold text-ink">huella irreversible</strong> (hash) y un código de autenticación ligado a tu código de un solo uso. Nombre y NIF no se guardan ni se envían.</p>
+            <p class="pt-0.5">Con ellos se calcula una <strong class="font-semibold text-ink">huella irreversible</strong>, un código que no permite recuperar tus datos, y un código de autenticación ligado a tu enlace de un solo uso. Nombre y NIF no se guardan ni se envían.</p>
           </li>
           <li class="flex gap-3">
             <span aria-hidden="true" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-brand-fg">6</span>
@@ -393,16 +403,17 @@ function onTabKey(event) {
 
           <div class="sticky bottom-0 -mx-4 mt-6 border-t border-line bg-surface px-4 pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:-mx-8 sm:px-8 lg:hidden">
             <p v-if="!code" class="rounded-md bg-warn-bg p-3 text-base text-warn-fg ring-1 ring-warn-line">
-              {{ NO_CODE_MSG }}
+              {{ NO_CODE.title }} {{ NO_CODE.help }}
             </p>
-            <label
+            <button
               v-else-if="phase === 'idle'"
-              for="file"
+              type="button"
               :class="btnOn"
-              class="flex w-full cursor-pointer items-center justify-center rounded-md px-5 py-3 text-base font-semibold"
+              class="flex w-full items-center justify-center rounded-md px-5 py-3 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              @click="pickAnother"
             >
               Cargar PDF
-            </label>
+            </button>
             <button
               v-else
               type="button"
@@ -423,6 +434,9 @@ function onTabKey(event) {
           class="flex-col gap-3 lg:sticky lg:top-8 lg:border-l lg:border-line lg:pl-10"
         >
           <h2 class="text-xl font-semibold">Cargar tu justificante</h2>
+          <p v-if="code && phase === 'idle'" class="-mt-1 text-sm text-ink-soft text-pretty">
+            Se descarga en ips.redsara.es: Mis inscripciones, botón «Justificante de Registro».
+          </p>
 
           <input
             id="file"
@@ -430,6 +444,7 @@ function onTabKey(event) {
             type="file"
             accept="application/pdf"
             :disabled="!code || busy"
+            tabindex="-1"
             class="sr-only"
             @change="onFileChange"
           />
@@ -447,6 +462,17 @@ function onTabKey(event) {
               <p class="font-semibold">No se pudo verificar</p>
               <p class="mt-0.5">{{ errorMsg }}</p>
               <p class="mt-1 text-err-fg">{{ errorHelp }}</p>
+              <p class="mt-2 text-err-fg">
+                <strong class="font-semibold">¿Sigue fallando?</strong>
+                Vuelve al bot en Telegram (@{{ cfg.botUsername }}) y pide un enlace nuevo con /start.
+              </p>
+              <button
+                type="button"
+                class="mt-3 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-err-line px-4 text-base font-semibold hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                @click="pickAnother"
+              >
+                Elegir otro PDF
+              </button>
             </div>
           </div>
 
@@ -455,52 +481,64 @@ function onTabKey(event) {
             class="rounded-md bg-ok-bg p-3 text-base text-ok-fg ring-1 ring-ok-line"
           >
             <div class="flex gap-3">
-              <svg aria-hidden="true" viewBox="0 0 24 24" class="h-6 w-6 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 2.8 2.8L16 9.5"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" class="seal h-8 w-8 shrink-0" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10.5" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="7.6" class="stroke-gold" stroke-width="1.3" stroke-dasharray="1.6 1.9"/><path class="seal-tick" pathLength="1" d="m8.2 12.4 2.6 2.6 5-5.4" stroke="currentColor" stroke-width="2"/></svg>
               <div>
                 <p class="text-lg font-semibold">Justificante verificado</p>
                 <p class="mt-0.5">{{ OK_MSG }}</p>
               </div>
             </div>
+            <p class="mt-3 text-ok-fg">
+              Pulsa el botón para volver al bot.
+              <strong class="font-semibold">Si Telegram muestra INICIAR (START), púlsalo</strong>
+              para que el bot reciba el resultado.
+            </p>
             <a
+              ref="telegramBtn"
               :href="telegramHref"
               :class="btnOn"
               class="mt-3 block w-full rounded-md px-4 py-3 text-center text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              @click="handedOff = true"
             >
               Volver a Telegram
             </a>
-            <p class="mt-3 text-ok-fg">
-              <strong class="font-semibold">Si Telegram abre el chat y el bot no responde,</strong>
-              pulsa INICIAR (START), en la parte inferior.
+            <p v-if="handedOff" role="status" class="mt-3 text-ok-fg">
+              Listo. Cuando el bot responda en Telegram puedes cerrar esta pestaña. Si no se abrió Telegram, pulsa el botón otra vez.
             </p>
+            <button
+              type="button"
+              class="mt-2 inline-flex min-h-11 cursor-pointer items-center rounded-md px-1 text-base font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              @click="pickAnother"
+            >
+              Elegir otro PDF
+            </button>
           </div>
 
           <div
             v-show="!showPreview"
-            class="flex aspect-[3/4] min-h-64 w-full flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed p-4 text-center transition-colors lg:max-h-[min(34rem,calc(100dvh-16rem))]"
-            :class="dragging ? 'border-brand bg-brand-tint' : 'border-line-strong bg-sunken'"
+            class="flex min-h-72 w-full flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed p-6 text-center transition-colors lg:aspect-[3/4] lg:max-h-[min(34rem,calc(100dvh-16rem))]"
+            :class="dragging ? 'border-brand bg-brand-tint' : code ? 'border-brand-line bg-sunken' : 'border-line-strong bg-sunken'"
             @dragover.prevent="code && !busy && (dragging = true)"
             @dragleave="onDragLeave"
             @drop.prevent="onDrop"
           >
             <template v-if="code">
-              <svg aria-hidden="true" viewBox="0 0 24 24" class="h-10 w-10 text-ink-faint" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
-              <label
-                for="file"
+              <svg aria-hidden="true" viewBox="0 0 24 24" class="h-14 w-14 text-brand" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
+              <button
+                type="button"
                 :class="btnOn"
-                class="inline-flex cursor-pointer items-center rounded-md px-6 py-3 text-base font-semibold"
+                class="inline-flex items-center rounded-md px-6 py-3 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                @click="pickAnother"
               >
                 Cargar PDF
-              </label>
-              <p class="max-w-xs text-sm text-ink-soft text-pretty">
+              </button>
+              <p class="max-w-xs text-base text-ink-soft text-pretty">
                 Elige el PDF que descargaste de ips.redsara.es.<span class="hidden pointer-fine:inline"> También puedes arrastrarlo aquí.</span>
               </p>
             </template>
             <template v-else>
               <svg aria-hidden="true" viewBox="0 0 24 24" class="h-10 w-10 text-warn-icon shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
-              <p class="max-w-xs text-base font-semibold text-pretty">{{ NO_CODE_MSG }}</p>
-              <p class="max-w-xs text-sm text-ink-soft text-pretty">
-                Sin el código de un solo uso del enlace no se puede enlazar el resultado con tu chat.
-              </p>
+              <p class="max-w-xs text-base font-semibold text-pretty">{{ NO_CODE.title }}</p>
+              <p class="max-w-xs text-sm text-ink-soft text-pretty">{{ NO_CODE.help }}</p>
             </template>
           </div>
 
@@ -512,7 +550,7 @@ function onTabKey(event) {
             <canvas
               ref="previewCanvas"
               v-show="previewReady"
-              class="mx-auto block max-w-full lg:max-h-[min(34rem,calc(100dvh-16rem))]"
+              class="preview-canvas mx-auto block max-w-full max-h-[min(28rem,65dvh)] lg:max-h-[min(30rem,calc(100dvh-24rem))]"
               aria-label="Vista previa del justificante (solo en tu dispositivo)"
             ></canvas>
             <p v-if="!previewReady && !previewFailed" class="flex aspect-[3/4] max-h-72 items-center justify-center p-4 text-center text-sm text-ink-soft">
@@ -527,15 +565,6 @@ function onTabKey(event) {
             </div>
           </div>
           <p v-if="fileName && showPreview" :title="fileName" class="truncate text-sm text-ink">{{ fileName }}</p>
-
-          <button
-            v-if="showPreview && (phase === 'ok' || phase === 'error')"
-            type="button"
-            class="inline-flex min-h-11 self-start items-center rounded-md px-2 text-sm font-semibold text-brand underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            @click="onRetry"
-          >
-            Elegir otro PDF
-          </button>
         </div>
       </div>
     </section>

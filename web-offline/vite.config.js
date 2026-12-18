@@ -20,6 +20,18 @@ export default bytes;`;
   };
 }
 
+// The strict CSP blocks Vite's inline dev styles and HMR socket, so the dev
+// page renders unstyled. Keep it in production builds only.
+function devWithoutCsp(command) {
+  return {
+    name: "dev-without-csp",
+    transformIndexHtml(html) {
+      if (command !== "serve") return html;
+      return html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\s*/, "");
+    },
+  };
+}
+
 export default defineConfig(({ command }) => {
   const codeKey = process.env.CODE_KEY ?? "";
   if (command === "build" && codeKey === "") {
@@ -27,7 +39,7 @@ export default defineConfig(({ command }) => {
   }
   return {
     base: "./",
-    plugins: [vue(), tailwindcss(), cerAsBytes()],
+    plugins: [vue(), tailwindcss(), cerAsBytes(), devWithoutCsp(command)],
     define: {
       __CODE_KEY__: JSON.stringify(codeKey),
     },
