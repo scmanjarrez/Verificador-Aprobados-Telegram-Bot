@@ -108,8 +108,10 @@ Flujo:
 1. El usuario pulsa «🙋 No tengo certificado 🙋» en `/start` y escribe su
    descripción en un único mensaje de texto (sin DNI ni PDF). El bot envía a todos
    los admins una tarjeta del caso con los botones de decisión.
-2. Un admin decide desde su tarjeta (o desde `/tickets`, que en su teclado aparece
-   como botón) y elige:
+2. Un admin decide desde su tarjeta, o desde `/tickets` (en su teclado aparece como
+   botón): un menú con un botón por caso abierto (⏳ pendiente, ✅ aceptado, ⌛ código
+   caducado). Al pulsar uno se abre su tarjeta en el mismo mensaje, con el botón
+   «« Lista» para volver. Desde la tarjeta elige:
    - **✅ Aceptar y generar código**: el bot genera el código, lo ata a la cuenta
      del usuario y le envía los pasos con el botón `/offline CÓDIGO`. El admin recibe
      confirmación con el código por si hay que entregarlo por otra vía.
@@ -122,8 +124,8 @@ Flujo:
    (p. ej. se verificó a mano), cualquier admin puede cerrarlo con **🔒 Cerrar ticket**
    en la tarjeta del caso aceptado. Así el usuario queda libre y no se borra el código,
    que caduca por su cuenta.
-   Si el código de un caso aceptado caduca antes de canjearse, `/tickets` marca la
-   tarjeta con «⌛ Código caducado» y añade el botón **🔁 Nuevo código**: genera otro
+   Si el código de un caso aceptado caduca antes de canjearse, `/tickets` marca el
+   caso con ⌛ y su tarjeta con «⌛ Código caducado» y añade el botón **🔁 Nuevo código**: genera otro
    código ligado al mismo caso, lo envía al usuario con los pasos y el caso sigue
    abierto hasta que se canjee. No se puede renovar un código que sigue vigente.
 
@@ -133,12 +135,12 @@ Reglas:
 - Texto de hasta 1000 caracteres. Las fotos, documentos u otros adjuntos no se aceptan.
 - No hay conversación admin-usuario: los avisos al usuario son fijos.
 - Los admins que nunca pulsaron `/start` al bot no pueden recibir tarjetas (se registra
-  el fallo y se sigue con el resto). `/tickets` reenvía las tarjetas de los casos que
-  siguen abiertos.
+  el fallo y se sigue con el resto). `/tickets` muestra los casos que
+  siguen abiertos (hasta 10).
 - Los casos **no caducan solos**: un caso pendiente espera hasta que un admin lo decida y
   uno aceptado hasta que se canjee el código o un admin lo cierre. Un código caducado
   no cierra el caso: hay que renovarlo o cerrarlo.
-- `/tickets` muestra quién aceptó cada caso aceptado.
+- La tarjeta de un caso aceptado muestra quién lo aceptó.
 - Los códigos de casos aceptados caducan como cualquier código offline. Si caducan
   antes de canjearse, el admin lo ve marcado en `/tickets` y puede renovarlo con
   **🔁 Nuevo código**.
@@ -153,7 +155,7 @@ Reglas:
 | `/estado` | privado, admins | Enlaces generados, usados y sin usar, y los casos de soporte pendientes, aceptados, rechazados y cerrados. |
 | `/enlaces` | privado, admins | Genera los enlaces que falten, guarda el TXT en el servidor y avisa del recuento (el TXT no se envía al chat). Si ya hay un enlace guardado por cada persona del listado, responde que ya están generados y no hace nada. |
 | `/codigo` | privado, admins | Genera un código offline de un solo uso (ver «Método offline»). |
-| `/tickets` | privado, admins | Muestra el resumen de casos de soporte y una tarjeta por caso abierto para aceptarlo o rechazarlo (ver «Tickets de soporte»). |
+| `/tickets` | privado, admins | Muestra un menú con los casos de soporte abiertos; cada botón abre la tarjeta del caso para aceptarlo, rechazarlo, cerrarlo o renovar su código (ver «Tickets de soporte»). |
 | `/offline CÓDIGO` | privado | Canjea un código offline y devuelve el botón para abrir el verificador. Acepta el código con guion (`K7QM-2XPA`) y en minúsculas. |
 
 El menú de comandos se publica en Telegram al arrancar. El comando `/fuente` muestra

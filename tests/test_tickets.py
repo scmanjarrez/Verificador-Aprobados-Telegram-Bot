@@ -2,11 +2,19 @@
 
 import asyncio
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, NamedTuple, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from telegram import Chat, ForceReply, Message, Update, User
+from telegram import (
+    Chat,
+    ForceReply,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+    User,
+)
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
@@ -22,11 +30,13 @@ from verificador_bot.ticket_views import (
     ONLY_TEXT_TEXT,
     REJECTED_TEXT,
     STEPS_TEXT,
+    TICKET_LIST_DATA,
     TOO_LONG_TEXT,
 )
 from verificador_bot.tickets import (
     build_ticket_handlers,
     on_ticket_decision,
+    on_ticket_list,
     on_ticket_new,
     on_ticket_other,
     on_ticket_text,
@@ -47,7 +57,7 @@ _OTHER_CARD_ID: int = 88
 _NEW_TICKET_TEXT: str = "No tengo el certificado"
 _TOO_LONG: int = 1001
 _CARD_COUNT: int = 2
-_HANDLER_COUNT: int = 5
+_HANDLER_COUNT: int = 6
 _AWAITING: str = "awaiting_ticket"
 
 
@@ -177,6 +187,7 @@ def _callback(user_id: int, data: str) -> MagicMock:
     query = MagicMock()
     query.data = data
     query.answer = AsyncMock()
+    query.edit_message_text = AsyncMock()
     query.message = MagicMock(message_id=_CARD_MESSAGE_ID)
     update.callback_query = query
     return update
@@ -535,83 +546,134 @@ def test_non_admin_cannot_decide() -> None:
     asyncio.run(run())
 
 
-def test_tickets_lists_open_cards_for_admin() -> None:
-    """The /tickets command sends a summary and one card per open ticket."""
+class _Awaited(NamedTuple):
+    """Positional and keyword arguments of an awaited mock call."""
+
+    args: tuple[Any, ...]
+    kwargs: Mapping[str, Any]
+
+
+def _call(mock: AsyncMock) -> _Awaited:
+    """Return the last awaited call of a mock, which must exist.
+
+    Args:
+        mock: Async mock that was awaited at least once.
+
+    Returns:
+        The arguments of the last await.
+    """
+    call = mock.await_args
+    assert call is not None
+    return _Awaited(call.args, call.kwargs)
+
+
+def _buttons(markup: object) -> list[tuple[str, str]]:
+    """Flatten an inline keyboard into text and callback pairs.
+
+    Args:
+        markup: Inline keyboard markup sent or edited by the bot.
+
+    Returns:
+        The text and callback data of every button, in order.
+    """
+    rows = cast("InlineKeyboardMarkup", markup).inline_keyboard
+    return [(b.text, str(b.callback_data)) for row in rows for b in row]
+
+
+def test_tickets_lists_open_tickets_as_buttons() -> None:
+    """The /tickets command shows one button per open ticket."""
 
     async def run() -> None:
         store = Store(":memory:")
-        _ = _open_ticket(store, _USER_ID)
-        _ = _open_ticket(store, _OTHER_USER_ID)
-        bot = _bot()
-        context = _context(store, bot)
+        first = _open_ticket(store, _USER_ID)
+        second = _open_ticket(store, _OTHER_USER_ID)
         update = _update(_ADMIN_ID)
-        await on_tickets(update, context)
-        _ = _reply(update).assert_any_await(
-            "Pendientes: 2 · Aceptados: 0",
-        )
-        cards = _sent_texts(bot, _ADMIN_ID)
-        assert len(cards) == _CARD_COUNT
-        assert "Ticket #" in cards[0]
+        await on_tickets(update, _context(store, _bot()))
+        sent = _reply(update).await_args
+        assert sent is not None
+        assert sent.args[0] == "Pendientes: 2 · Aceptados: 0"
+        buttons = _buttons(sent.kwargs["reply_markup"])
+        assert [data for _, data in buttons] == [
+            f"tk:v:{first}",
+            f"tk:v:{second}",
+        ]
+        assert buttons[0][0].startswith(f"⏳ #{first} · ")
 
     asyncio.run(run())
 
 
-def test_tickets_shows_who_accepted() -> None:
-    """The /tickets card of an accepted ticket names the accepting admin."""
+def test_view_opens_card_with_back_button() -> None:
+    """Pressing a ticket opens its card in the same message."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        update = _callback(_ADMIN_ID, f"tk:v:{ticket_id}")
+        await on_ticket_decision(update, _context(store, _bot()))
+        edit = cast("AsyncMock", update.callback_query.edit_message_text)
+        assert f"Ticket #{ticket_id}" in _call(edit).args[0]
+        data = [d for _, d in _buttons(_call(edit).kwargs["reply_markup"])]
+        assert data == [f"tk:a:{ticket_id}", f"tk:r:{ticket_id}", "tk:l"]
+
+    asyncio.run(run())
+
+
+def test_view_of_settled_ticket_returns_to_list() -> None:
+    """A ticket decided meanwhile answers handled and shows the list."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        _ = store.reject_ticket(ticket_id, _ADMIN_ID)
+        update = _callback(_ADMIN_ID, f"tk:v:{ticket_id}")
+        await on_ticket_decision(update, _context(store, _bot()))
+        _ = _answer(update).assert_awaited_with(ALREADY_HANDLED_TEXT)
+        edit = cast("AsyncMock", update.callback_query.edit_message_text)
+        assert _call(edit).args[0] == NO_OPEN_TICKETS_TEXT
+
+    asyncio.run(run())
+
+
+def test_back_button_returns_to_list() -> None:
+    """The back button turns the card into the list of tickets."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        update = _callback(_ADMIN_ID, TICKET_LIST_DATA)
+        await on_ticket_list(update, _context(store, _bot()))
+        edit = cast("AsyncMock", update.callback_query.edit_message_text)
+        data = [d for _, d in _buttons(_call(edit).kwargs["reply_markup"])]
+        assert data == [f"tk:v:{ticket_id}"]
+
+    asyncio.run(run())
+
+
+def test_back_button_ignores_non_admin() -> None:
+    """A non-admin pressing back changes nothing."""
+
+    async def run() -> None:
+        update = _callback(_USER_ID, TICKET_LIST_DATA)
+        await on_ticket_list(update, _context(Store(":memory:"), _bot()))
+        edit = cast("AsyncMock", update.callback_query.edit_message_text)
+        edit.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_view_shows_who_accepted() -> None:
+    """The card of an accepted ticket names the accepting admin."""
 
     async def run() -> None:
         store = Store(":memory:")
         ticket_id = _open_ticket(store)
         assert store.accept_ticket(ticket_id, _OTHER_ADMIN_ID, "ABCD2345")
-        bot = _bot()
-        context = _context(store, bot)
-        await on_tickets(_update(_ADMIN_ID), context)
-        cards = _sent_texts(bot, _ADMIN_ID)
-        assert len(cards) == 1
-        assert "Aceptado por" in cards[0]
-        assert f"tg://user?id={_OTHER_ADMIN_ID}" in cards[0]
-
-    asyncio.run(run())
-
-
-def test_admin_closes_accepted_ticket() -> None:
-    """Closing an accepted ticket frees the user and updates the cards."""
-
-    async def run() -> None:
-        store = Store(":memory:")
-        ticket_id = _open_ticket(store)
-        assert store.accept_ticket(ticket_id, _ADMIN_ID, "ABCD2345")
-        store.add_ticket_card(_ADMIN_ID, _CARD_MESSAGE_ID, ticket_id)
-        bot = _bot()
-        context = _context(store, bot)
-        update = _callback(_ADMIN_ID, f"tk:c:{ticket_id}")
-        await on_ticket_decision(update, context)
-        ticket = store.get_ticket(ticket_id)
-        assert ticket is not None
-        assert ticket.status is TicketStatus.CLOSED
-        assert ticket.text is None
-        assert store.open_ticket_of(_USER_ID) is None
-        edit = cast("AsyncMock", bot.edit_message_text)
-        assert "Cerrado por" in edit.call_args.kwargs["text"]
-        again = _callback(_ADMIN_ID, f"tk:c:{ticket_id}")
-        await on_ticket_decision(again, context)
-        _ = _answer(again).assert_awaited_with(ALREADY_HANDLED_TEXT)
-
-    asyncio.run(run())
-
-
-def test_close_ignores_pending_ticket() -> None:
-    """A pending ticket cannot be closed without deciding it first."""
-
-    async def run() -> None:
-        store = Store(":memory:")
-        ticket_id = _open_ticket(store)
-        context = _context(store, _bot())
-        update = _callback(_ADMIN_ID, f"tk:c:{ticket_id}")
-        await on_ticket_decision(update, context)
-        ticket = store.get_ticket(ticket_id)
-        assert ticket is not None
-        assert ticket.status is TicketStatus.PENDING
+        update = _callback(_ADMIN_ID, f"tk:v:{ticket_id}")
+        await on_ticket_decision(update, _context(store, _bot()))
+        edit = cast("AsyncMock", update.callback_query.edit_message_text)
+        text = _call(edit).args[0]
+        assert "Aceptado por" in text
+        assert f"tg://user?id={_OTHER_ADMIN_ID}" in text
 
     asyncio.run(run())
 
@@ -632,23 +694,27 @@ def _accepted_ticket(store: Store, code: str = "ABCD2345") -> int:
     return ticket_id
 
 
-def test_tickets_marks_expired_code_with_renew_button() -> None:
-    """An accepted card with an expired code shows it and offers a new one."""
+def test_expired_code_is_marked_with_renew_button() -> None:
+    """The list marks an expired code and its card offers a new one."""
 
     async def run() -> None:
         store = Store(":memory:")
-        _ = _accepted_ticket(store)
+        ticket_id = _accepted_ticket(store)
         bot = _bot()
         context = _context(store, bot)
         later = int(time.time()) + _TTL + 10
+        listing = _update(_ADMIN_ID)
+        view = _callback(_ADMIN_ID, f"tk:v:{ticket_id}")
         with patch("verificador_bot.store.time.time", return_value=later):
-            await on_tickets(_update(_ADMIN_ID), context)
-        assert "Código caducado" in _sent_texts(bot, _ADMIN_ID)[0]
-        markup = bot.send_message.call_args.kwargs["reply_markup"]
-        callbacks = [
-            b.callback_data for r in markup.inline_keyboard for b in r
-        ]
-        assert callbacks[0].startswith("tk:n:")
+            await on_tickets(listing, context)
+            await on_ticket_decision(view, context)
+        sent = _reply(listing).await_args
+        assert sent is not None
+        assert _buttons(sent.kwargs["reply_markup"])[0][0].startswith("⌛")
+        edit = cast("AsyncMock", view.callback_query.edit_message_text)
+        assert "Código caducado" in _call(edit).args[0]
+        data = [d for _, d in _buttons(_call(edit).kwargs["reply_markup"])]
+        assert data[0] == f"tk:n:{ticket_id}"
 
     asyncio.run(run())
 
@@ -705,11 +771,14 @@ def test_tickets_without_open_tickets() -> None:
         update = _update(_ADMIN_ID)
         context = _context(Store(":memory:"), _bot())
         await on_tickets(update, context)
-        _ = _reply(update).assert_any_await(NO_OPEN_TICKETS_TEXT)
+        _ = _reply(update).assert_awaited_once_with(
+            NO_OPEN_TICKETS_TEXT,
+            reply_markup=None,
+        )
 
     asyncio.run(run())
 
 
 def test_build_ticket_handlers_registers_all_entry_points() -> None:
-    """The ticket flow registers five handlers."""
+    """The ticket flow registers six handlers."""
     assert len(build_ticket_handlers()) == _HANDLER_COUNT

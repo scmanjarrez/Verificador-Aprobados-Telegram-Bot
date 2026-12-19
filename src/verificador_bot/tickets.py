@@ -12,7 +12,14 @@ import logging
 import time
 from contextlib import suppress
 
-from telegram import Bot, ForceReply, Message, Update, User
+from telegram import (
+    Bot,
+    CallbackQuery,
+    ForceReply,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+)
 from telegram.constants import ChatType, ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -40,6 +47,7 @@ from verificador_bot.ticket_views import (
     ONLY_TEXT_TEXT,
     REJECTED_TEXT,
     STEPS_TEXT,
+    TICKET_LIST_DATA,
     TICKET_NEW_DATA,
     TOO_LONG_TEXT,
     admin_send_failed_text,
@@ -47,12 +55,14 @@ from verificador_bot.ticket_views import (
     card_keyboard,
     card_text,
     drop_cards,
+    list_button_text,
+    list_keyboard,
     notify_new_ticket,
     offline_keyboard,
     open_ticket_text,
     received_text,
     refresh_cards,
-    send_card,
+    settled_card,
 )
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -411,6 +421,11 @@ async def _renew(
             renewed,
             f"🔁 Código renovado por {_mention(admin.id, admin.first_name)}",
         )
+        await _show_result(
+            query,
+            renewed,
+            f"🔁 Código renovado por {_mention(admin.id, admin.first_name)}",
+        )
 
 
 async def _accept(
@@ -447,6 +462,11 @@ async def _accept(
             f"✅ Aceptado por {_mention(admin.id, admin.first_name)}",
             store.ticket_cards(ticket_id),
             admin.id,
+        )
+        await _show_result(
+            query,
+            accepted,
+            f"✅ Aceptado por {_mention(admin.id, admin.first_name)}",
         )
 
 
@@ -494,6 +514,32 @@ async def _reject(
             cards,
             admin.id,
         )
+        await _show_result(
+            query,
+            rejected,
+            f"❌ Rechazado por {_mention(admin.id, admin.first_name)}",
+        )
+
+
+async def _show_result(
+    query: CallbackQuery,
+    ticket: Ticket,
+    footer: str,
+) -> None:
+    """Show the settled card in the message where the admin pressed.
+
+    Args:
+        query: Callback query of the pressed button.
+        ticket: Ticket with its new state.
+        footer: Already escaped HTML line shown at the end of the card.
+    """
+    text, markup = settled_card(ticket, footer)
+    with suppress(TelegramError):
+        _ = await query.edit_message_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+        )
 
 
 async def _close(
@@ -529,6 +575,11 @@ async def _close(
             closed,
             f"🔒 Cerrado por {_mention(admin.id, admin.first_name)}",
             cards=cards,
+        )
+        await _show_result(
+            query,
+            closed,
+            f"🔒 Cerrado por {_mention(admin.id, admin.first_name)}",
         )
 
 
@@ -601,12 +652,31 @@ async def on_ticket_decision(
     action, ticket_id = decision
     if action == "a":
         await _accept(update, context, ticket_id)
+    elif action == "v":
+        await _view(update, context, ticket_id)
     elif action == "n":
         await _renew(update, context, ticket_id)
     elif action == "c":
         await _close(update, context, ticket_id)
     else:
         await _reject(update, context, ticket_id)
+
+
+async def _user_name(bot: Bot, user_id: int) -> str:
+    """Look up the plain name of a user.
+
+    Args:
+        bot: Bot used to look up the user name.
+        user_id: Telegram identifier of the user.
+
+    Returns:
+        The full name, or 'usuario <id>' if it is unknown.
+    """
+    name = f"usuario {user_id}"
+    with suppress(TelegramError):
+        chat = await bot.get_chat(user_id)
+        name = chat.full_name or name
+    return name
 
 
 async def _user_label(bot: Bot, user_id: int) -> str:
@@ -619,51 +689,86 @@ async def _user_label(bot: Bot, user_id: int) -> str:
     Returns:
         A mention with the user name, or 'usuario <id>' if it is unknown.
     """
-    name = f"usuario {user_id}"
-    with suppress(TelegramError):
-        chat = await bot.get_chat(user_id)
-        name = chat.full_name or name
-    return _mention(user_id, name)
+    return _mention(user_id, await _user_name(bot, user_id))
 
 
-async def _send_cards(
-    bot: Bot,
-    store: Store,
-    admin: User,
-    tickets: list[Ticket],
-    ttl_seconds: int,
-) -> None:
-    """Send one card per ticket to the admin who asked for the list.
+def _expired(store: Store, ticket: Ticket, ttl_seconds: int) -> bool:
+    """Tell whether an accepted ticket has an expired offline code.
 
     Args:
-        bot: Bot used to send the cards.
-        store: Store where the cards are registered.
-        admin: Admin who requested the list.
-        tickets: Open tickets to show, in display order.
+        store: Store holding the offline codes.
+        ticket: Ticket to check.
         ttl_seconds: Validity period of an offline code, in seconds.
+
+    Returns:
+        True when the ticket is accepted and its code is past its validity.
     """
-    ttl = ttl_seconds
+    return (
+        ticket.status is TicketStatus.ACCEPTED
+        and ticket.code is not None
+        and store.code_expired(ticket.code, ttl_seconds)
+    )
+
+
+async def _list_view(
+    bot: Bot,
+    store: Store,
+    ttl_seconds: int,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Build the list of open tickets, one button per ticket.
+
+    Args:
+        bot: Bot used to look up the user names.
+        store: Store holding the tickets.
+        ttl_seconds: Validity period of an offline code, in seconds.
+
+    Returns:
+        The list text and its keyboard, or the empty text and no keyboard.
+    """
+    tickets = store.open_tickets(_LIST_LIMIT)
+    if not tickets:
+        return NO_OPEN_TICKETS_TEXT, None
+    stats = store.ticket_stats()
+    entries: list[tuple[int, str]] = []
     for ticket in tickets:
-        label = await _user_label(bot, ticket.user_id)
-        footer = None
-        expired = False
-        if ticket.status is TicketStatus.ACCEPTED and ticket.admin_id:
-            by = await _user_label(bot, ticket.admin_id)
-            footer = f"✅ Aceptado por {by}"
-            expired = ticket.code is not None and store.code_expired(
-                ticket.code,
-                ttl,
-            )
-            if expired:
-                footer += "\n⌛ Código caducado"
-        text = card_text(ticket, label, footer)
-        message_id = await send_card(
-            bot,
-            admin.id,
-            text,
-            card_keyboard(ticket, expired=expired),
+        name = await _user_name(bot, ticket.user_id)
+        expired = _expired(store, ticket, ttl_seconds)
+        entries.append(
+            (ticket.id, list_button_text(ticket, name, expired=expired)),
         )
-        store.add_ticket_card(admin.id, message_id, ticket.id)
+    text = f"Pendientes: {stats.pending} · Aceptados: {stats.accepted}"
+    return text, list_keyboard(entries)
+
+
+async def _card_view(
+    bot: Bot,
+    store: Store,
+    ticket: Ticket,
+    ttl_seconds: int,
+) -> tuple[str, InlineKeyboardMarkup]:
+    """Build the card of an open ticket with its buttons.
+
+    Args:
+        bot: Bot used to look up the user names.
+        store: Store holding the offline codes.
+        ticket: Ticket shown by the card.
+        ttl_seconds: Validity period of an offline code, in seconds.
+
+    Returns:
+        The card text and its keyboard.
+    """
+    label = await _user_label(bot, ticket.user_id)
+    footer = None
+    expired = _expired(store, ticket, ttl_seconds)
+    if ticket.status is TicketStatus.ACCEPTED and ticket.admin_id:
+        by = await _user_label(bot, ticket.admin_id)
+        footer = f"✅ Aceptado por {by}"
+        if expired:
+            footer += "\n⌛ Código caducado"
+    return card_text(ticket, label, footer), card_keyboard(
+        ticket,
+        expired=expired,
+    )
 
 
 async def on_tickets(
@@ -688,21 +793,78 @@ async def on_tickets(
     if not settings.offline_web_url:
         _ = await message.reply_text(OFFLINE_UNAVAILABLE_TEXT)
         return
-    stats = state.store.ticket_stats()
-    _ = await message.reply_text(
-        f"Pendientes: {stats.pending} · Aceptados: {stats.accepted}",
-    )
-    tickets = state.store.open_tickets(_LIST_LIMIT)
-    if not tickets:
-        _ = await message.reply_text(NO_OPEN_TICKETS_TEXT)
-        return
-    await _send_cards(
+    text, markup = await _list_view(
         context.bot,
         state.store,
-        user,
-        tickets,
         settings.offline_code_ttl_seconds,
     )
+    _ = await message.reply_text(text, reply_markup=markup)
+
+
+async def on_ticket_list(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    """Return from a ticket card to the list, for admins only.
+
+    Args:
+        update: Incoming press of the back button of a card.
+        context: Callback context of the current handler.
+    """
+    query = update.callback_query
+    chat = update.effective_chat
+    user = update.effective_user
+    if query is None or chat is None or user is None:
+        return
+    state = get_state(context)
+    if not is_admin(state.settings, chat.id, user.id):
+        _ = await query.answer()
+        return
+    _ = await query.answer()
+    text, markup = await _list_view(
+        context.bot,
+        state.store,
+        state.settings.offline_code_ttl_seconds,
+    )
+    with suppress(TelegramError):
+        _ = await query.edit_message_text(text, reply_markup=markup)
+
+
+async def _view(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    ticket_id: int,
+) -> None:
+    """Open the card of an open ticket in the message of the list.
+
+    Args:
+        update: Incoming press of a ticket button of the list.
+        context: Callback context of the current handler.
+        ticket_id: Identifier of the ticket to show.
+    """
+    query = update.callback_query
+    if query is None:
+        return
+    state = get_state(context)
+    ticket = state.store.get_ticket(ticket_id)
+    ttl = state.settings.offline_code_ttl_seconds
+    if ticket is None or ticket.status not in {
+        TicketStatus.PENDING,
+        TicketStatus.ACCEPTED,
+    }:
+        _ = await query.answer(ALREADY_HANDLED_TEXT)
+        text, markup = await _list_view(context.bot, state.store, ttl)
+        with suppress(TelegramError):
+            _ = await query.edit_message_text(text, reply_markup=markup)
+        return
+    _ = await query.answer()
+    text, markup = await _card_view(context.bot, state.store, ticket, ttl)
+    with suppress(TelegramError):
+        _ = await query.edit_message_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+        )
 
 
 def build_ticket_handlers() -> list[
@@ -716,7 +878,8 @@ def build_ticket_handlers() -> list[
     private = filters.ChatType.PRIVATE
     return [
         CallbackQueryHandler(on_ticket_new, pattern=f"^{TICKET_NEW_DATA}$"),
-        CallbackQueryHandler(on_ticket_decision, pattern="^tk:[arcn]:"),
+        CallbackQueryHandler(on_ticket_decision, pattern="^tk:[arcnv]:"),
+        CallbackQueryHandler(on_ticket_list, pattern=f"^{TICKET_LIST_DATA}$"),
         CommandHandler("tickets", on_tickets),
         MessageHandler(
             private & filters.TEXT & ~filters.COMMAND,

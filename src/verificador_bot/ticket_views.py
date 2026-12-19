@@ -28,6 +28,9 @@ _ACCEPT_PREFIX = "tk:a:"
 _REJECT_PREFIX = "tk:r:"
 _CLOSE_PREFIX = "tk:c:"
 _RENEW_PREFIX = "tk:n:"
+_VIEW_PREFIX = "tk:v:"
+TICKET_LIST_DATA = "tk:l"
+_NAME_MAX = 32
 _NO_TEXT = "(texto eliminado)"
 _STATUS_LABELS: dict[TicketStatus, str] = {
     TicketStatus.PENDING: "⏳ Pendiente",
@@ -105,12 +108,21 @@ def card_text(
     return "\n".join(lines)
 
 
+def _back_row() -> list[InlineKeyboardButton]:
+    """Build the row with the button that returns to the ticket list.
+
+    Returns:
+        A one-button row pointing to the list of open tickets.
+    """
+    return [InlineKeyboardButton("« Lista", callback_data=TICKET_LIST_DATA)]
+
+
 def card_keyboard(
     ticket: Ticket,
     *,
     expired: bool = False,
-) -> InlineKeyboardMarkup | None:
-    """Build the buttons of an open ticket card.
+) -> InlineKeyboardMarkup:
+    """Build the buttons of a ticket card.
 
     Args:
         ticket: Ticket shown by the card.
@@ -118,21 +130,30 @@ def card_keyboard(
 
     Returns:
         Accept and reject buttons for a pending ticket, close (and new
-        code when expired) buttons for an accepted one, or None when the
-        ticket is already settled.
+        code when expired) buttons for an accepted one, and always the
+        button that returns to the list.
     """
-    if ticket.status is TicketStatus.ACCEPTED:
-        rows = [
+    rows: list[list[InlineKeyboardButton]] = []
+    if ticket.status is TicketStatus.PENDING:
+        rows.append(
             [
                 InlineKeyboardButton(
-                    "🔒 Cerrar ticket",
-                    callback_data=f"{_CLOSE_PREFIX}{ticket.id}",
+                    "✅ Aceptar y generar código",
+                    callback_data=f"{_ACCEPT_PREFIX}{ticket.id}",
                 ),
             ],
-        ]
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "❌ Rechazar",
+                    callback_data=f"{_REJECT_PREFIX}{ticket.id}",
+                ),
+            ],
+        )
+    elif ticket.status is TicketStatus.ACCEPTED:
         if expired:
-            rows.insert(
-                0,
+            rows.append(
                 [
                     InlineKeyboardButton(
                         "🔁 Nuevo código",
@@ -140,25 +161,80 @@ def card_keyboard(
                     ),
                 ],
             )
-        return InlineKeyboardMarkup(rows)
-    if ticket.status is not TicketStatus.PENDING:
-        return None
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "🔒 Cerrar ticket",
+                    callback_data=f"{_CLOSE_PREFIX}{ticket.id}",
+                ),
+            ],
+        )
+    rows.append(_back_row())
+    return InlineKeyboardMarkup(rows)
+
+
+def list_button_text(ticket: Ticket, name: str, *, expired: bool) -> str:
+    """Build the text of the list button that opens a ticket.
+
+    Args:
+        ticket: Open ticket the button opens.
+        name: Plain name of the user, shortened here.
+        expired: Whether the code of an accepted ticket has expired.
+
+    Returns:
+        The button text with the state icon, the id and the user name.
+    """
+    if ticket.status is TicketStatus.PENDING:
+        icon = "⏳"
+    elif expired:
+        icon = "⌛"
+    else:
+        icon = "✅"
+    short = name if len(name) <= _NAME_MAX else name[: _NAME_MAX - 1] + "…"
+    return f"{icon} #{ticket.id} · {short}"
+
+
+def list_keyboard(
+    entries: Sequence[tuple[int, str]],
+) -> InlineKeyboardMarkup:
+    """Build the list of open tickets, one button per ticket.
+
+    Args:
+        entries: Pairs of ticket identifier and button text.
+
+    Returns:
+        A keyboard with one row per ticket.
+    """
     return InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton(
-                    "✅ Aceptar y generar código",
-                    callback_data=f"{_ACCEPT_PREFIX}{ticket.id}",
+                    text,
+                    callback_data=f"{_VIEW_PREFIX}{ticket_id}",
                 ),
-            ],
-            [
-                InlineKeyboardButton(
-                    "❌ Rechazar",
-                    callback_data=f"{_REJECT_PREFIX}{ticket.id}",
-                ),
-            ],
+            ]
+            for ticket_id, text in entries
         ],
     )
+
+
+def settled_card(
+    ticket: Ticket,
+    footer: str,
+) -> tuple[str, InlineKeyboardMarkup]:
+    """Build the card shown after an admin acted on a ticket.
+
+    Args:
+        ticket: Ticket with its current state.
+        footer: Already escaped HTML line shown at the end of the card.
+
+    Returns:
+        The card text and its keyboard.
+    """
+    user_label = (
+        f'<a href="tg://user?id={ticket.user_id}">usuario {ticket.user_id}</a>'
+    )
+    return card_text(ticket, user_label, footer), card_keyboard(ticket)
 
 
 def offline_keyboard(formatted_code: str) -> ReplyKeyboardMarkup:
@@ -355,10 +431,7 @@ async def refresh_cards(
         cards: Pairs of admin and message identifiers to edit. When None,
             the cards stored for the ticket are used.
     """
-    user_label = (
-        f'<a href="tg://user?id={ticket.user_id}">usuario {ticket.user_id}</a>'
-    )
-    text = card_text(ticket, user_label, footer)
+    text, markup = settled_card(ticket, footer)
     if cards is None:
         cards = store.ticket_cards(ticket.id)
     for admin_id, message_id in cards:
@@ -368,5 +441,5 @@ async def refresh_cards(
                 message_id=message_id,
                 text=text,
                 parse_mode=ParseMode.HTML,
-                reply_markup=card_keyboard(ticket),
+                reply_markup=markup,
             )

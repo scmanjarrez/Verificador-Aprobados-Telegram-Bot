@@ -74,24 +74,28 @@ def test_card_keyboard_callback_data() -> None:
         for row in markup.inline_keyboard
         for button in row
     ]
-    assert callbacks == ["tk:a:7", "tk:r:7"]
+    assert callbacks == ["tk:a:7", "tk:r:7", "tk:l"]
 
 
 @pytest.mark.parametrize(
     "status",
     [TicketStatus.REJECTED, TicketStatus.CLOSED],
 )
-def test_card_keyboard_none_when_settled(status: TicketStatus) -> None:
-    """Drop the buttons once the ticket is rejected or closed.
+def test_card_keyboard_only_back_when_settled(status: TicketStatus) -> None:
+    """Keep only the back button once the ticket is rejected or closed.
 
     Args:
         status: Settled lifecycle state of the ticket.
     """
-    assert card_keyboard(_ticket(status=status)) is None
+    markup = card_keyboard(_ticket(status=status))
+
+    assert [b.callback_data for r in markup.inline_keyboard for b in r] == [
+        "tk:l",
+    ]
 
 
 def test_card_keyboard_close_button_when_accepted() -> None:
-    """Accepted cards carry a single close callback with the id."""
+    """Accepted cards carry the close callback and the back button."""
     markup = card_keyboard(_ticket(status=TicketStatus.ACCEPTED))
 
     assert markup is not None
@@ -100,7 +104,15 @@ def test_card_keyboard_close_button_when_accepted() -> None:
         for row in markup.inline_keyboard
         for button in row
     ]
-    assert callbacks == ["tk:c:7"]
+    assert callbacks == ["tk:c:7", "tk:l"]
+
+
+def test_card_keyboard_renew_button_when_expired() -> None:
+    """Expired accepted cards offer a new code before the close button."""
+    markup = card_keyboard(_ticket(status=TicketStatus.ACCEPTED), expired=True)
+
+    callbacks = [b.callback_data for r in markup.inline_keyboard for b in r]
+    assert callbacks == ["tk:n:7", "tk:c:7", "tk:l"]
 
 
 def test_ticket_new_data_constant() -> None:
