@@ -26,6 +26,8 @@ _LOGGER: logging.Logger = logging.getLogger(__name__)
 TICKET_NEW_DATA = "tk:new"
 _ACCEPT_PREFIX = "tk:a:"
 _REJECT_PREFIX = "tk:r:"
+_CLOSE_PREFIX = "tk:c:"
+_RENEW_PREFIX = "tk:n:"
 _NO_TEXT = "(texto eliminado)"
 _STATUS_LABELS: dict[TicketStatus, str] = {
     TicketStatus.PENDING: "⏳ Pendiente",
@@ -70,6 +72,7 @@ ASK_DESCRIPTION_TEXT = (
     "Describe tu problema en un mensaje (solo texto, sin DNI ni PDF)."
 )
 ALREADY_HANDLED_TEXT = "Ya gestionado por otro admin."
+CODE_STILL_VALID_TEXT = "El código sigue vigente."
 OFFLINE_UNAVAILABLE_TEXT = "No disponible."
 NO_OPEN_TICKETS_TEXT = "No hay tickets abiertos."
 
@@ -102,15 +105,42 @@ def card_text(
     return "\n".join(lines)
 
 
-def card_keyboard(ticket: Ticket) -> InlineKeyboardMarkup | None:
-    """Build the decision buttons of a pending ticket card.
+def card_keyboard(
+    ticket: Ticket,
+    *,
+    expired: bool = False,
+) -> InlineKeyboardMarkup | None:
+    """Build the buttons of an open ticket card.
 
     Args:
         ticket: Ticket shown by the card.
+        expired: Whether the code of an accepted ticket has expired.
 
     Returns:
-        Accept and reject buttons, or None when the ticket is not pending.
+        Accept and reject buttons for a pending ticket, close (and new
+        code when expired) buttons for an accepted one, or None when the
+        ticket is already settled.
     """
+    if ticket.status is TicketStatus.ACCEPTED:
+        rows = [
+            [
+                InlineKeyboardButton(
+                    "🔒 Cerrar ticket",
+                    callback_data=f"{_CLOSE_PREFIX}{ticket.id}",
+                ),
+            ],
+        ]
+        if expired:
+            rows.insert(
+                0,
+                [
+                    InlineKeyboardButton(
+                        "🔁 Nuevo código",
+                        callback_data=f"{_RENEW_PREFIX}{ticket.id}",
+                    ),
+                ],
+            )
+        return InlineKeyboardMarkup(rows)
     if ticket.status is not TicketStatus.PENDING:
         return None
     return InlineKeyboardMarkup(
@@ -212,27 +242,28 @@ def admin_send_failed_text(user_label: str, formatted_code: str) -> str:
 
 async def send_card(
     bot: Bot,
-    store: Store,
     admin_id: int,
-    ticket: Ticket,
-    user_label: str,
-) -> None:
-    """Send a ticket card to one admin and remember it in the store.
+    text: str,
+    markup: InlineKeyboardMarkup | None,
+) -> int:
+    """Send a ticket card to one admin.
 
     Args:
         bot: Telegram bot used to send the message.
-        store: Store where the card is registered.
         admin_id: Telegram identifier of the admin receiving the card.
-        ticket: Ticket shown by the card.
-        user_label: Already escaped HTML label of the user.
+        text: HTML text of the card, built with 'card_text'.
+        markup: Buttons of the card, built with 'card_keyboard'.
+
+    Returns:
+        The identifier of the sent card message.
     """
     message = await bot.send_message(
         chat_id=admin_id,
-        text=card_text(ticket, user_label),
+        text=text,
         parse_mode=ParseMode.HTML,
-        reply_markup=card_keyboard(ticket),
+        reply_markup=markup,
     )
-    store.add_ticket_card(admin_id, message.message_id, ticket.id)
+    return message.message_id
 
 
 async def notify_new_ticket(
@@ -254,9 +285,16 @@ async def notify_new_ticket(
         ticket: Newly opened ticket.
         user_label: Already escaped HTML label of the user.
     """
+    text = card_text(ticket, user_label)
     for admin_id in admin_ids:
         try:
-            await send_card(bot, store, admin_id, ticket, user_label)
+            message_id = await send_card(
+                bot,
+                admin_id,
+                text,
+                card_keyboard(ticket),
+            )
+            store.add_ticket_card(admin_id, message_id, ticket.id)
         except TelegramError:
             _LOGGER.warning("ticket card failed user_id=%s", admin_id)
 
@@ -307,7 +345,7 @@ async def refresh_cards(
     *,
     cards: list[tuple[int, int]] | None = None,
 ) -> None:
-    """Edit every card shown for a ticket and remove its buttons.
+    """Edit every card shown for a ticket and refresh its buttons.
 
     Args:
         bot: Telegram bot used to edit the messages.
@@ -330,5 +368,5 @@ async def refresh_cards(
                 message_id=message_id,
                 text=text,
                 parse_mode=ParseMode.HTML,
-                reply_markup=None,
+                reply_markup=card_keyboard(ticket),
             )

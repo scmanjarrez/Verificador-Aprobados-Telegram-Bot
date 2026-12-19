@@ -298,6 +298,45 @@ class Store:
         ).fetchone()
         return None if row is None else row[0]
 
+    def code_expired(self, code: str, ttl_seconds: int) -> bool:
+        """Tell whether an unused offline code is past its validity.
+
+        Args:
+            code: Offline code to check.
+            ttl_seconds: Validity period of a code, in seconds.
+
+        Returns:
+            True when the code exists, is unused and has expired.
+        """
+        row: tuple[int] | None = self._conn.execute(
+            """
+            SELECT created_at FROM offline_codes WHERE code = ? AND used_at
+            IS NULL
+            """,
+            (code,),
+        ).fetchone()
+        return row is not None and row[0] + ttl_seconds <= int(time.time())
+
+    def renew_ticket_code(self, ticket_id: int, code: str) -> bool:
+        """Replace the offline code of an accepted ticket.
+
+        Args:
+            ticket_id: Unique ticket identifier.
+            code: New offline code issued for the ticket.
+
+        Returns:
+            True if the ticket was accepted and now holds the new code.
+        """
+        cursor = self._conn.execute(
+            """
+            UPDATE tickets SET code = ?, updated_at = ? WHERE id = ? AND
+            status = 'accepted'
+            """,
+            (code, int(time.time()), ticket_id),
+        )
+        self._conn.commit()
+        return cursor.rowcount == 1
+
     def add_code(self, code: str, admin_id: int) -> None:
         """Store a new offline code created by an admin.
 
@@ -566,6 +605,30 @@ class Store:
             )
         self._conn.commit()
         return updated
+
+    def close_ticket(self, ticket_id: int) -> bool:
+        """Close an accepted ticket by hand, purging its text and cards.
+
+        Args:
+            ticket_id: Unique ticket identifier.
+
+        Returns:
+            True if the ticket was accepted and is now closed.
+        """
+        cursor = self._conn.execute(
+            """
+            UPDATE tickets SET status = 'closed', text = NULL, updated_at = ?
+            WHERE id = ? AND status = 'accepted'
+            """,
+            (int(time.time()), ticket_id),
+        )
+        if cursor.rowcount == 1:
+            _ = self._conn.execute(
+                "DELETE FROM ticket_cards WHERE ticket_id = ?",
+                (ticket_id,),
+            )
+        self._conn.commit()
+        return cursor.rowcount == 1
 
     def close_ticket_by_code(self, code: str) -> Ticket | None:
         """Close the accepted ticket that owns an offline code.

@@ -32,6 +32,7 @@ from verificador_bot.ticket_views import (
     ALREADY_HANDLED_TEXT,
     ALREADY_VERIFIED_TEXT,
     ASK_DESCRIPTION_TEXT,
+    CODE_STILL_VALID_TEXT,
     COOLDOWN_TEXT,
     NO_OPEN_TICKETS_TEXT,
     NO_TICKET_TEXT,
@@ -43,6 +44,8 @@ from verificador_bot.ticket_views import (
     TOO_LONG_TEXT,
     admin_send_failed_text,
     admin_sent_text,
+    card_keyboard,
+    card_text,
     drop_cards,
     notify_new_ticket,
     offline_keyboard,
@@ -321,6 +324,95 @@ async def _send_steps(bot: Bot, user_id: int, code: str) -> bool:
     return True
 
 
+async def _deliver_code(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: int,
+    code: str,
+) -> None:
+    """Register a code for a ticket user, send the steps and tell the admin.
+
+    Args:
+        update: Incoming press of a card button of the admin.
+        context: Callback context of the current handler.
+        user_id: Telegram identifier of the user who owns the ticket.
+        code: New offline code issued for the user.
+    """
+    query = update.callback_query
+    admin = update.effective_user
+    if query is None or admin is None:
+        return
+    state = get_state(context)
+    ttl = state.settings.offline_code_ttl_seconds
+    state.store.add_code(code, admin.id)
+    _ = state.store.bind_code(code, user_id, ttl)
+    sent = await _send_steps(context.bot, user_id, code)
+    user_label = _mention(user_id, f"usuario {user_id}")
+    feedback = (
+        admin_sent_text(
+            user_label,
+            format_code(code),
+            ttl // _SECONDS_PER_HOUR,
+        )
+        if sent
+        else admin_send_failed_text(user_label, format_code(code))
+    )
+    message = query.message
+    _ = await context.bot.send_message(
+        chat_id=admin.id,
+        text=feedback,
+        parse_mode=ParseMode.HTML,
+        reply_to_message_id=None if message is None else message.message_id,
+    )
+
+
+async def _renew(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    ticket_id: int,
+) -> None:
+    """Issue a new code for an accepted ticket whose code has expired.
+
+    Args:
+        update: Incoming press of the new code button of a card.
+        context: Callback context of the current handler.
+        ticket_id: Identifier of the accepted ticket.
+    """
+    query = update.callback_query
+    admin = update.effective_user
+    if query is None or admin is None:
+        return
+    state = get_state(context)
+    store = state.store
+    ticket = store.get_ticket(ticket_id)
+    ttl = state.settings.offline_code_ttl_seconds
+    if (
+        ticket is None
+        or ticket.status is not TicketStatus.ACCEPTED
+        or ticket.code is None
+    ):
+        _ = await query.answer(ALREADY_HANDLED_TEXT)
+        return
+    if not store.code_expired(ticket.code, ttl):
+        _ = await query.answer(CODE_STILL_VALID_TEXT)
+        return
+    code = generate_code()
+    if not store.renew_ticket_code(ticket_id, code):
+        _ = await query.answer(ALREADY_HANDLED_TEXT)
+        return
+    _ = await query.answer()
+    _LOGGER.info("ticket code renewed ticket_id=%s", ticket_id)
+    await _deliver_code(update, context, ticket.user_id, code)
+    renewed = store.get_ticket(ticket_id)
+    if renewed is not None:
+        await refresh_cards(
+            context.bot,
+            store,
+            renewed,
+            f"🔁 Código renovado por {_mention(admin.id, admin.first_name)}",
+        )
+
+
 async def _accept(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -345,28 +437,8 @@ async def _accept(
         _ = await query.answer(ALREADY_HANDLED_TEXT)
         return
     _ = await query.answer()
-    store.add_code(code, admin.id)
-    _ = store.bind_code(
-        code,
-        ticket.user_id,
-        state.settings.offline_code_ttl_seconds,
-    )
     _LOGGER.info("ticket accepted ticket_id=%s", ticket_id)
-    sent = await _send_steps(context.bot, ticket.user_id, code)
-    user_label = _mention(ticket.user_id, f"usuario {ticket.user_id}")
-    hours = state.settings.offline_code_ttl_seconds // _SECONDS_PER_HOUR
-    feedback = (
-        admin_sent_text(user_label, format_code(code), hours)
-        if sent
-        else admin_send_failed_text(user_label, format_code(code))
-    )
-    message = query.message
-    _ = await context.bot.send_message(
-        chat_id=admin.id,
-        text=feedback,
-        parse_mode=ParseMode.HTML,
-        reply_to_message_id=None if message is None else message.message_id,
-    )
+    await _deliver_code(update, context, ticket.user_id, code)
     accepted = store.get_ticket(ticket_id)
     if accepted is not None:
         await _settle_cards(
@@ -421,6 +493,42 @@ async def _reject(
             f"❌ Rechazado por {_mention(admin.id, admin.first_name)}",
             cards,
             admin.id,
+        )
+
+
+async def _close(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    ticket_id: int,
+) -> None:
+    """Close an accepted ticket by hand and update its cards.
+
+    The cards are read before closing, because closing purges them.
+
+    Args:
+        update: Incoming press of the close button of a card.
+        context: Callback context of the current handler.
+        ticket_id: Identifier of the ticket being closed.
+    """
+    query = update.callback_query
+    admin = update.effective_user
+    if query is None or admin is None:
+        return
+    store = get_state(context).store
+    cards = store.ticket_cards(ticket_id)
+    if not store.close_ticket(ticket_id):
+        _ = await query.answer(ALREADY_HANDLED_TEXT)
+        return
+    _ = await query.answer()
+    _LOGGER.info("ticket closed by admin ticket_id=%s", ticket_id)
+    closed = store.get_ticket(ticket_id)
+    if closed is not None:
+        await refresh_cards(
+            context.bot,
+            store,
+            closed,
+            f"🔒 Cerrado por {_mention(admin.id, admin.first_name)}",
+            cards=cards,
         )
 
 
@@ -493,6 +601,10 @@ async def on_ticket_decision(
     action, ticket_id = decision
     if action == "a":
         await _accept(update, context, ticket_id)
+    elif action == "n":
+        await _renew(update, context, ticket_id)
+    elif action == "c":
+        await _close(update, context, ticket_id)
     else:
         await _reject(update, context, ticket_id)
 
@@ -519,6 +631,7 @@ async def _send_cards(
     store: Store,
     admin: User,
     tickets: list[Ticket],
+    ttl_seconds: int,
 ) -> None:
     """Send one card per ticket to the admin who asked for the list.
 
@@ -527,10 +640,30 @@ async def _send_cards(
         store: Store where the cards are registered.
         admin: Admin who requested the list.
         tickets: Open tickets to show, in display order.
+        ttl_seconds: Validity period of an offline code, in seconds.
     """
+    ttl = ttl_seconds
     for ticket in tickets:
         label = await _user_label(bot, ticket.user_id)
-        await send_card(bot, store, admin.id, ticket, label)
+        footer = None
+        expired = False
+        if ticket.status is TicketStatus.ACCEPTED and ticket.admin_id:
+            by = await _user_label(bot, ticket.admin_id)
+            footer = f"✅ Aceptado por {by}"
+            expired = ticket.code is not None and store.code_expired(
+                ticket.code,
+                ttl,
+            )
+            if expired:
+                footer += "\n⌛ Código caducado"
+        text = card_text(ticket, label, footer)
+        message_id = await send_card(
+            bot,
+            admin.id,
+            text,
+            card_keyboard(ticket, expired=expired),
+        )
+        store.add_ticket_card(admin.id, message_id, ticket.id)
 
 
 async def on_tickets(
@@ -563,7 +696,13 @@ async def on_tickets(
     if not tickets:
         _ = await message.reply_text(NO_OPEN_TICKETS_TEXT)
         return
-    await _send_cards(context.bot, state.store, user, tickets)
+    await _send_cards(
+        context.bot,
+        state.store,
+        user,
+        tickets,
+        settings.offline_code_ttl_seconds,
+    )
 
 
 def build_ticket_handlers() -> list[
@@ -577,7 +716,7 @@ def build_ticket_handlers() -> list[
     private = filters.ChatType.PRIVATE
     return [
         CallbackQueryHandler(on_ticket_new, pattern=f"^{TICKET_NEW_DATA}$"),
-        CallbackQueryHandler(on_ticket_decision, pattern="^tk:[ar]:"),
+        CallbackQueryHandler(on_ticket_decision, pattern="^tk:[arcn]:"),
         CommandHandler("tickets", on_tickets),
         MessageHandler(
             private & filters.TEXT & ~filters.COMMAND,

@@ -118,7 +118,14 @@ Flujo:
 3. En cuanto un admin decide, el bot **borra la tarjeta de los demás admins**, así
    solo quedan avisos de casos sin asignar. Al admin que decidió le queda su tarjeta
    marcada como aceptada o rechazada.
-4. Al canjear el código con `/offline`, el caso se cierra solo.
+4. Al canjear el código con `/offline`, el caso se cierra solo. Si ya no hace falta
+   (p. ej. se verificó a mano), cualquier admin puede cerrarlo con **🔒 Cerrar ticket**
+   en la tarjeta del caso aceptado. Así el usuario queda libre y no se borra el código,
+   que caduca por su cuenta.
+   Si el código de un caso aceptado caduca antes de canjearse, `/tickets` marca la
+   tarjeta con «⌛ Código caducado» y añade el botón **🔁 Nuevo código**: genera otro
+   código ligado al mismo caso, lo envía al usuario con los pasos y el caso sigue
+   abierto hasta que se canjee. No se puede renovar un código que sigue vigente.
 
 Reglas:
 - Un caso abierto por usuario. Mientras esté abierto, el resto de mensajes del usuario
@@ -128,9 +135,13 @@ Reglas:
 - Los admins que nunca pulsaron `/start` al bot no pueden recibir tarjetas (se registra
   el fallo y se sigue con el resto). `/tickets` reenvía las tarjetas de los casos que
   siguen abiertos.
+- Los casos **no caducan solos**: un caso pendiente espera hasta que un admin lo decida y
+  uno aceptado hasta que se canjee el código o un admin lo cierre. Un código caducado
+  no cierra el caso: hay que renovarlo o cerrarlo.
+- `/tickets` muestra quién aceptó cada caso aceptado.
 - Los códigos de casos aceptados caducan como cualquier código offline. Si caducan
-  antes de canjearse, el admin lo ve marcado en `/tickets` y puede usar `/codigo`
-  para entregar otro por fuera del bot.
+  antes de canjearse, el admin lo ve marcado en `/tickets` y puede renovarlo con
+  **🔁 Nuevo código**.
 
 ## Comandos
 

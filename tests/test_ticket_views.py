@@ -79,15 +79,28 @@ def test_card_keyboard_callback_data() -> None:
 
 @pytest.mark.parametrize(
     "status",
-    [TicketStatus.ACCEPTED, TicketStatus.REJECTED, TicketStatus.CLOSED],
+    [TicketStatus.REJECTED, TicketStatus.CLOSED],
 )
-def test_card_keyboard_none_when_not_pending(status: TicketStatus) -> None:
-    """Drop the buttons once the ticket left the pending state.
+def test_card_keyboard_none_when_settled(status: TicketStatus) -> None:
+    """Drop the buttons once the ticket is rejected or closed.
 
     Args:
-        status: Non-pending lifecycle state of the ticket.
+        status: Settled lifecycle state of the ticket.
     """
     assert card_keyboard(_ticket(status=status)) is None
+
+
+def test_card_keyboard_close_button_when_accepted() -> None:
+    """Accepted cards carry a single close callback with the id."""
+    markup = card_keyboard(_ticket(status=TicketStatus.ACCEPTED))
+
+    assert markup is not None
+    callbacks = [
+        button.callback_data
+        for row in markup.inline_keyboard
+        for button in row
+    ]
+    assert callbacks == ["tk:c:7"]
 
 
 def test_ticket_new_data_constant() -> None:

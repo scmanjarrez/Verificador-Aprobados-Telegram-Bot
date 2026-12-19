@@ -1,9 +1,10 @@
 """Tests for the support ticket handlers."""
 
 import asyncio
+import time
 from pathlib import Path
 from typing import cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from telegram import Chat, ForceReply, Message, Update, User
 from telegram.error import TelegramError
@@ -14,6 +15,7 @@ from verificador_bot.state import AppState
 from verificador_bot.store import Store, TicketStatus
 from verificador_bot.ticket_views import (
     ALREADY_HANDLED_TEXT,
+    CODE_STILL_VALID_TEXT,
     COOLDOWN_TEXT,
     NO_OPEN_TICKETS_TEXT,
     NO_TICKET_TEXT,
@@ -550,6 +552,148 @@ def test_tickets_lists_open_cards_for_admin() -> None:
         cards = _sent_texts(bot, _ADMIN_ID)
         assert len(cards) == _CARD_COUNT
         assert "Ticket #" in cards[0]
+
+    asyncio.run(run())
+
+
+def test_tickets_shows_who_accepted() -> None:
+    """The /tickets card of an accepted ticket names the accepting admin."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        assert store.accept_ticket(ticket_id, _OTHER_ADMIN_ID, "ABCD2345")
+        bot = _bot()
+        context = _context(store, bot)
+        await on_tickets(_update(_ADMIN_ID), context)
+        cards = _sent_texts(bot, _ADMIN_ID)
+        assert len(cards) == 1
+        assert "Aceptado por" in cards[0]
+        assert f"tg://user?id={_OTHER_ADMIN_ID}" in cards[0]
+
+    asyncio.run(run())
+
+
+def test_admin_closes_accepted_ticket() -> None:
+    """Closing an accepted ticket frees the user and updates the cards."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        assert store.accept_ticket(ticket_id, _ADMIN_ID, "ABCD2345")
+        store.add_ticket_card(_ADMIN_ID, _CARD_MESSAGE_ID, ticket_id)
+        bot = _bot()
+        context = _context(store, bot)
+        update = _callback(_ADMIN_ID, f"tk:c:{ticket_id}")
+        await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.status is TicketStatus.CLOSED
+        assert ticket.text is None
+        assert store.open_ticket_of(_USER_ID) is None
+        edit = cast("AsyncMock", bot.edit_message_text)
+        assert "Cerrado por" in edit.call_args.kwargs["text"]
+        again = _callback(_ADMIN_ID, f"tk:c:{ticket_id}")
+        await on_ticket_decision(again, context)
+        _ = _answer(again).assert_awaited_with(ALREADY_HANDLED_TEXT)
+
+    asyncio.run(run())
+
+
+def test_close_ignores_pending_ticket() -> None:
+    """A pending ticket cannot be closed without deciding it first."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _open_ticket(store)
+        context = _context(store, _bot())
+        update = _callback(_ADMIN_ID, f"tk:c:{ticket_id}")
+        await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.status is TicketStatus.PENDING
+
+    asyncio.run(run())
+
+
+def _accepted_ticket(store: Store, code: str = "ABCD2345") -> int:
+    """Create an accepted ticket whose code is registered and bound.
+
+    Args:
+        store: Store where the ticket and the code are created.
+        code: Offline code issued for the ticket.
+
+    Returns:
+        The identifier of the accepted ticket.
+    """
+    ticket_id = _open_ticket(store)
+    assert store.accept_ticket(ticket_id, _ADMIN_ID, code)
+    store.add_code(code, _ADMIN_ID)
+    return ticket_id
+
+
+def test_tickets_marks_expired_code_with_renew_button() -> None:
+    """An accepted card with an expired code shows it and offers a new one."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        _ = _accepted_ticket(store)
+        bot = _bot()
+        context = _context(store, bot)
+        later = int(time.time()) + _TTL + 10
+        with patch("verificador_bot.store.time.time", return_value=later):
+            await on_tickets(_update(_ADMIN_ID), context)
+        assert "Código caducado" in _sent_texts(bot, _ADMIN_ID)[0]
+        markup = bot.send_message.call_args.kwargs["reply_markup"]
+        callbacks = [
+            b.callback_data for r in markup.inline_keyboard for b in r
+        ]
+        assert callbacks[0].startswith("tk:n:")
+
+    asyncio.run(run())
+
+
+def test_renew_issues_new_code_for_expired_ticket() -> None:
+    """Renewing sends new steps and the new code closes the same ticket."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _accepted_ticket(store)
+        bot = _bot()
+        context = _context(store, bot)
+        later = int(time.time()) + _TTL + 10
+        update = _callback(_ADMIN_ID, f"tk:n:{ticket_id}")
+        with patch("verificador_bot.store.time.time", return_value=later):
+            await on_ticket_decision(update, context)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.code is not None
+        assert ticket.code != "ABCD2345"
+        assert ticket.status is TicketStatus.ACCEPTED
+        assert _sent_texts(bot, _USER_ID) == [STEPS_TEXT]
+        assert store.active_code(_USER_ID, _TTL) == ticket.code
+        closed = store.close_ticket_by_code(ticket.code)
+        assert closed is not None
+        assert closed.id == ticket_id
+
+    asyncio.run(run())
+
+
+def test_renew_refused_while_code_is_valid() -> None:
+    """A still valid code is not replaced."""
+
+    async def run() -> None:
+        store = Store(":memory:")
+        ticket_id = _accepted_ticket(store)
+        bot = _bot()
+        context = _context(store, bot)
+        update = _callback(_ADMIN_ID, f"tk:n:{ticket_id}")
+        await on_ticket_decision(update, context)
+        _ = _answer(update).assert_awaited_with(CODE_STILL_VALID_TEXT)
+        ticket = store.get_ticket(ticket_id)
+        assert ticket is not None
+        assert ticket.code == "ABCD2345"
+        assert _sent_texts(bot, _USER_ID) == []
 
     asyncio.run(run())
 
